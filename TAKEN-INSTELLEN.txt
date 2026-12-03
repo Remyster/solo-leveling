@@ -115,3 +115,9 @@ V44: TELEGRAM IN PLAATS VAN WHATSAPP
 - Server: supabase/functions/werkhub-reminders/index.ts (één bestand, zo ook gedeployed).
 - Database: TELEGRAM-MIGRATIE.sql (al uitgevoerd op 3-12). Cron draait nu elke 5 minuten.
 - Teamacties blijven neutraal en hebben geen Klaar-knop.
+
+V45 — TWEE TELEFOONS IN TELEGRAM
+- Eén bot, twee gekoppelde chats: werk (taken overdag + lijstjes) en privé (overzicht voor morgen om 20:00).
+- Koppelen per telefoon in ⚙️ → 🔔 Meldingen: knop "Koppelen", dan de link openen of de code van 6 tekens naar de bot sturen (1 uur geldig).
+- Is maar één telefoon gekoppeld, dan gaat alles daarheen.
+- Kolommen: work_telegram.chat_id_prive, link_code_prive(_at), linked_prive_at. Edge function werkhub-reminders v23.

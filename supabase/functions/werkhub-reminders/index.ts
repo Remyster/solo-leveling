@@ -243,9 +243,10 @@ async function deliverJobs() {
   return { sent, failed };
 }
 
-// ============ TELEGRAM (v44) ============
-// Eén bot van Remy zelf. Het token staat in work_telegram (alleen de server leest het),
-// de chat wordt gekoppeld via /start <code> uit WerkHub > Instellingen > Herinneringen.
+// ============ TELEGRAM (v44, twee telefoons sinds v45) ============
+// Eén bot van Remy zelf. Het token staat in work_telegram (alleen de server leest het).
+// Twee chats: werk (chat_id) krijgt de taken overdag, privé (chat_id_prive) het overzicht
+// voor morgen. Koppelen via /start <code> of door de code naar de bot te sturen.
 // Knoppen onder een melding werken direct op WerkHub: ✅ Klaar, ⏰ later.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -334,11 +335,17 @@ function taskTelegram(taskId, task) {
   };
 }
 
-async function sendTelegram(userId, text, keyboard) {
+// Privé valt terug op werk en andersom, zodat er nooit iets in het niets verdwijnt.
+const chatVoor = (tg, doel) => doel === "prive"
+  ? (tg?.chat_id_prive || tg?.chat_id) : (tg?.chat_id || tg?.chat_id_prive);
+const mijnChats = tg => [tg?.chat_id, tg?.chat_id_prive].filter(Boolean).map(Number);
+
+async function sendTelegram(userId, text, keyboard, doel = "werk") {
   const tg = await telegramRow(userId);
-  if (!tg?.bot_token || !tg.chat_id) throw new HttpError(503, "telegram_not_linked");
+  const chat = chatVoor(tg, doel);
+  if (!tg?.bot_token || !chat) throw new HttpError(503, "telegram_not_linked");
   await tgCall(tg.bot_token, "sendMessage", {
-    chat_id: tg.chat_id, text: text.slice(0, 4000),
+    chat_id: chat, text: text.slice(0, 4000),
     disable_web_page_preview: true,
     ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
   });
@@ -355,10 +362,15 @@ async function sendTelegramJob(userId, job) {
     ? [[{ text: "⏰ 15 min", callback_data: `i:${job.item_id}:15` },
         { text: "⏰ 1 uur", callback_data: `i:${job.item_id}:60` }], openKnop("dump")]
     : [openKnop("projecten")];
-  return sendTelegram(userId, `${content.title}\n\n${zonderLink(content.text)}`, keyboard);
+  return sendTelegram(userId, `${content.title}\n\n${zonderLink(content.text)}`, keyboard,
+    job.kind === "daily_telegram" ? "prive" : "werk");
 }
 
-async function telegramSetup(userId, token) {
+const CODE_TEKENS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const koppelCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)),
+  b => CODE_TEKENS[b % CODE_TEKENS.length]).join("");
+
+async function telegramSetup(userId, token, doel) {
   const existing = await telegramRow(userId);
   token = token || existing?.bot_token;
   if (!token || !/^\d{5,12}:[A-Za-z0-9_-]{30,60}$/.test(token)) throw new HttpError(400, "telegram_token_invalid");
@@ -368,25 +380,29 @@ async function telegramSetup(userId, token) {
     url: `${required("SUPABASE_URL")}/functions/v1/werkhub-reminders/telegram`,
     secret_token: secret, allowed_updates: ["message", "callback_query"],
   });
-  const code = randomHex(12);
+  const code = koppelCode();
+  const nu = new Date().toISOString();
   const sameBot = existing?.bot_username === me.username;
+  const row = {
+    user_id: userId, bot_token: token, bot_username: me.username, webhook_secret: secret, updated_at: nu,
+    chat_id: sameBot ? existing.chat_id : null, linked_at: sameBot ? existing.linked_at : null,
+    chat_id_prive: sameBot ? existing.chat_id_prive : null, linked_prive_at: sameBot ? existing.linked_prive_at : null,
+  };
+  if (doel === "prive") { row.link_code_prive = code; row.link_code_prive_at = nu; }
+  else { row.link_code = code; row.link_code_at = nu; }
   await database("work_telegram?on_conflict=user_id", {
     method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({
-      user_id: userId, bot_token: token, bot_username: me.username, webhook_secret: secret,
-      link_code: code, link_code_at: new Date().toISOString(),
-      chat_id: sameBot ? existing.chat_id : null, linked_at: sameBot ? existing.linked_at : null,
-      updated_at: new Date().toISOString(),
-    }),
+    body: JSON.stringify(row),
   });
-  return { bot: me.username, link: `https://t.me/${me.username}?start=${code}` };
+  return { bot: me.username, doel: doel === "prive" ? "prive" : "werk", code,
+    link: `https://t.me/${me.username}?start=${code}` };
 }
 
 async function editAfter(tg, msg, regel) {
-  if (!msg?.message_id) return;
+  if (!msg?.message_id || !msg.chat?.id) return;
   try {
     await tgCall(tg.bot_token, "editMessageText", {
-      chat_id: tg.chat_id, message_id: msg.message_id,
+      chat_id: msg.chat.id, message_id: msg.message_id,
       text: `${msg.text || ""}\n\n${regel}`.slice(0, 4000), disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [openKnop("projecten")] },
     });
@@ -441,32 +457,40 @@ async function handleTelegram(request) {
   let update = null;
   try { update = await request.json(); } catch { return new Response("ok"); }
   try {
+    const chats = mijnChats(tg);
     if (update?.callback_query) {
       const cb = update.callback_query;
-      const vanRemy = tg.chat_id && cb.message?.chat?.id === tg.chat_id && cb.from?.id === tg.chat_id;
+      const chatId = Number(cb.message?.chat?.id);
+      const vanRemy = chats.includes(chatId) && Number(cb.from?.id) === chatId;
       const antwoord = vanRemy ? await handleCallback(tg, ownerId, cb) : "Niet gekoppeld";
       await tgCall(tg.bot_token, "answerCallbackQuery", { callback_query_id: cb.id, text: antwoord });
     } else if (update?.message?.chat?.type === "private") {
       const msg = update.message;
       const text = String(msg.text || "").trim();
-      const chatId = msg.chat.id;
-      if (text.startsWith("/start")) {
-        const code = text.split(/\s+/)[1] || "";
-        const vers = tg.link_code_at && Date.now() - new Date(tg.link_code_at).getTime() < 60 * 60000;
-        if (code && tg.link_code && code === tg.link_code && vers) {
-          await database(`work_telegram?user_id=eq.${ownerId}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
-            body: JSON.stringify({ chat_id: chatId, linked_at: new Date().toISOString(), link_code: null, updated_at: new Date().toISOString() }) });
-          await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId,
-            text: "✅ Gekoppeld met WerkHub!\n\nHier krijg je je meldingen, met knoppen om meteen af te vinken of uit te stellen.\n\nStuur je mij gewoon een bericht, dan zet ik het in je Dump." });
-        } else if (chatId === tg.chat_id) {
-          await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Je bent al gekoppeld. 👍" });
-        }
-      } else if (chatId === tg.chat_id && text) {
+      const chatId = Number(msg.chat.id);
+      // Koppelen: "/start CODE" via de link, of de code los intypen op de andere telefoon.
+      const code = (text.startsWith("/start") ? (text.split(/\s+/)[1] || "") : text).toUpperCase();
+      const vers = at => at && Date.now() - new Date(at).getTime() < 60 * 60000;
+      const doel = code && code === String(tg.link_code || "").toUpperCase() && vers(tg.link_code_at) ? "werk"
+        : code && code === String(tg.link_code_prive || "").toUpperCase() && vers(tg.link_code_prive_at) ? "prive" : null;
+      if (doel) {
+        const nu = new Date().toISOString();
+        await database(`work_telegram?user_id=eq.${ownerId}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify(doel === "prive"
+            ? { chat_id_prive: chatId, linked_prive_at: nu, link_code_prive: null, updated_at: nu }
+            : { chat_id: chatId, linked_at: nu, link_code: null, updated_at: nu }) });
+        await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId,
+          text: doel === "prive"
+            ? "✅ Gekoppeld als je privé-telefoon.\n\nHier komt elke avond om 20:00 je overzicht voor morgen.\n\nStuur je mij een bericht, dan zet ik het in je Dump."
+            : "✅ Gekoppeld als je werk-telefoon.\n\nHier krijg je je taken overdag, met knoppen om meteen af te vinken of uit te stellen.\n\nStuur je mij een bericht, dan zet ik het in je Dump." });
+      } else if (text.startsWith("/start")) {
+        if (chats.includes(chatId)) await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Je bent al gekoppeld. 👍" });
+      } else if (chats.includes(chatId) && text) {
         await database("work_items", { method: "POST", headers: { Prefer: "return=minimal" },
           body: JSON.stringify({ type: "tekst", tekst: text.slice(0, 4000), urgent: false, categorie: "inbox", gesorteerd: false }) });
         await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, reply_to_message_id: msg.message_id,
           text: "📥 In je Dump gezet.", reply_markup: { inline_keyboard: [openKnop("dump")] } });
-      } else if (chatId === tg.chat_id) {
+      } else if (chats.includes(chatId)) {
         await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Ik kan alleen tekst in je Dump zetten." });
       }
     }
@@ -502,7 +526,8 @@ Deno.serve(async request => {
         subscriptions: subscriptions.length, failures,
         vapidPublicKey: Deno.env.get("VAPID_PUBLIC_KEY") || null,
         emailConfigured: !!Deno.env.get("RESEND_API_KEY") && !!Deno.env.get("REMINDER_EMAIL_FROM"),
-        telegram: { hasBot: !!tg?.bot_token, bot: tg?.bot_username || null, linked: !!tg?.chat_id },
+        telegram: { hasBot: !!tg?.bot_token, bot: tg?.bot_username || null,
+          linked: !!tg?.chat_id, linkedPrive: !!tg?.chat_id_prive },
       });
     }
     if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
@@ -528,7 +553,7 @@ Deno.serve(async request => {
       }
       if (body.task_telegram || body.daily_telegram) {
         const tg = await telegramRow(user.id);
-        if (!tg?.chat_id) throw new HttpError(400, "telegram_not_linked");
+        if (!chatVoor(tg, "werk")) throw new HttpError(400, "telegram_not_linked");
       }
       const row = { user_id: user.id,
         daily_email: !!body.daily_email, task_email: !!body.task_email, task_push: !!body.task_push };
@@ -544,10 +569,13 @@ Deno.serve(async request => {
     }
     if (action === "telegram-setup") {
       if (body.token !== undefined && typeof body.token !== "string") throw new HttpError(400, "telegram_token_invalid");
-      return json(await telegramSetup(user.id, (body.token || "").trim()));
+      return json(await telegramSetup(user.id, (body.token || "").trim(), body.doel === "prive" ? "prive" : "werk"));
     }
     if (action === "test-telegram") {
-      await sendTelegram(user.id, "✅ WerkHub-test: als je dit ziet, werkt Telegram.", [openKnop("projecten")]);
+      const doel = body.doel === "prive" ? "prive" : "werk";
+      await sendTelegram(user.id, doel === "prive"
+        ? "✅ WerkHub-test (privé): hier komt om 20:00 je overzicht voor morgen."
+        : "✅ WerkHub-test (werk): hier komen je taken overdag.", [openKnop("projecten")], doel);
       return json({ accepted: true });
     }
     if (action === "subscribe") {

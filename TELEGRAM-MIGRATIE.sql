@@ -158,3 +158,10 @@ $function$;
 -- 5. Elke 5 minuten controleren in plaats van elke 15, zodat "10 minuten ervoor" klopt.
 select cron.alter_job(jobid, schedule := '*/5 * * * *')
 from cron.job where jobname = 'werkhub-reminders-every-minute';
+
+-- 6. (v45) Tweede telefoon: privé krijgt het overzicht voor morgen, werk de taken overdag.
+alter table public.work_telegram
+  add column if not exists chat_id_prive bigint,
+  add column if not exists link_code_prive text,
+  add column if not exists link_code_prive_at timestamptz,
+  add column if not exists linked_prive_at timestamptz;

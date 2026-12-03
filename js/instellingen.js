@@ -38,13 +38,20 @@ async function openReminderSettings(){
           <li>Kopieer het token dat je terugkrijgt en plak het hieronder</li>
         </ol>
         <div class="field"><input type="text" id="tgToken" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Bot-token, bijv. 123456789:AA…"></div>
-        <div class="sheet-actions"><button class="btn primary" id="tgKoppel">Koppelen</button></div>
+        <div class="sheet-actions"><button class="btn primary" id="tgKoppel">Bot opslaan</button></div>
       </div>
-      <div class="sheet-actions" id="tgLinkRij" style="display:none"><a class="btn primary" id="tgLink" target="_blank" rel="noopener" style="text-align:center">Open Telegram en druk op Start</a></div>
-      <div class="field"><label><input type="checkbox" id="rTgTask"> Telegram 10 minuten voor een taak begint, en bij herinneringen uit je lijstjes (met ✅ Klaar en ⏰ Later)</label></div>
-      <div class="field"><label><input type="checkbox" id="rTgDaily"> Telegram-overzicht om 20:00 voor morgen</label></div>
-      <p style="font-size:12px">Stuur je de bot zelf een bericht, dan komt dat in je Dump.</p>
-      <div class="sheet-actions"><button class="btn ghost" id="rTestTg" disabled>Test Telegram</button><button class="btn ghost" id="tgOpnieuw" style="display:none">Opnieuw koppelen</button></div>
+      <div id="tgTelefoons" style="display:none">
+        ${['werk','prive'].map(d=>`<div class="tg-tel" style="border:1px solid var(--line,#ddd); border-radius:10px; padding:10px; margin:8px 0">
+          <div style="font-size:14px"><b>${d==='werk'?'💼 Werk-telefoon':'🏠 Privé-telefoon'}</b> <span style="font-size:12px">${d==='werk'?'taken overdag':'overzicht voor morgen'}</span></div>
+          <div id="tgSt-${d}" style="font-size:13px; margin:4px 0">…</div>
+          <div id="tgUitleg-${d}" style="display:none; font-size:13px"></div>
+          <div class="sheet-actions"><button class="btn ghost" data-koppel="${d}">Koppelen</button><button class="btn ghost" data-test="${d}" disabled>Test</button></div>
+        </div>`).join('')}
+        <div class="field"><label><input type="checkbox" id="rTgTask"> Taken overdag naar de werk-telefoon: 10 minuten van tevoren, met ✅ Klaar en ⏰ Later (ook herinneringen uit je lijstjes)</label></div>
+        <div class="field"><label><input type="checkbox" id="rTgDaily"> Overzicht voor morgen om 20:00 naar de privé-telefoon</label></div>
+        <p style="font-size:12px">Stuur je de bot een bericht, vanaf welke telefoon ook, dan komt het in je Dump. Is er maar één telefoon gekoppeld, dan komt alles daar.</p>
+        <div class="sheet-actions"><button class="btn ghost" id="tgOpnieuw">Andere bot instellen</button></div>
+      </div>
     </div>
     <h3 style="margin:14px 0 6px">✉️ E-mail en push</h3>
     <div class="field"><label><input type="checkbox" id="rDaily"> Overzichtsmail om 20:00 voor morgen</label></div>
@@ -65,66 +72,87 @@ async function openReminderSettings(){
   const register = document.getElementById('rRegister');
   const testEmail = document.getElementById('rTestEmail');
   const testPush = document.getElementById('rTestPush');
-  const testTg = document.getElementById('rTestTg');
   let publicKey;
-  let tgGekoppeld = false;
   const tgStatus = document.getElementById('tgStatus');
   const tgSetup = document.getElementById('tgSetup');
-  const tgLinkRij = document.getElementById('tgLinkRij');
-  const tgOpnieuw = document.getElementById('tgOpnieuw');
+  const tgTelefoons = document.getElementById('tgTelefoons');
   const zien = (el, aan) => { el.style.display = aan ? '' : 'none'; };
+  const isGekoppeld = (tg, d) => d === 'werk' ? !!tg?.linked : !!tg?.linkedPrive;
+  let tgLaatst = null;
   function toonTelegram(tg){
-    tgGekoppeld = !!tg?.linked;
-    tgStatus.textContent = tgGekoppeld
-      ? `✅ Gekoppeld met @${tg.bot}.`
-      : tg?.hasBot ? `Bot @${tg.bot} gevonden, maar nog niet gestart in Telegram.` : 'Nog niet gekoppeld. Duurt 2 minuten:';
-    zien(tgSetup, !tgGekoppeld);
-    zien(tgOpnieuw, tgGekoppeld);
-    testTg.disabled = !tgGekoppeld;
-    tgTask.disabled = tgDaily.disabled = !tgGekoppeld;
+    tgLaatst = tg || {};
+    const heeftBot = !!tg?.hasBot;
+    tgStatus.textContent = heeftBot ? `Bot: @${tg.bot}` : 'Nog niet ingesteld. Duurt 2 minuten:';
+    zien(tgSetup, !heeftBot);
+    zien(tgTelefoons, heeftBot);
+    ['werk','prive'].forEach(d=>{
+      const aan = isGekoppeld(tg, d);
+      document.getElementById(`tgSt-${d}`).textContent = aan ? '✅ Gekoppeld' : 'Nog niet gekoppeld';
+      document.querySelector(`[data-koppel="${d}"]`).textContent = aan ? 'Opnieuw koppelen' : 'Koppelen';
+      document.querySelector(`[data-test="${d}"]`).disabled = !aan;
+      if(aan) zien(document.getElementById(`tgUitleg-${d}`), false);
+    });
+    const ergens = !!(tg?.linked || tg?.linkedPrive);
+    tgTask.disabled = tgDaily.disabled = !ergens;
   }
+  function toonKoppelUitleg(res){
+    const vak = document.getElementById(`tgUitleg-${res.doel}`);
+    vak.innerHTML = `<p style="margin:4px 0"><b>Op deze telefoon?</b></p>
+      <a class="btn primary" target="_blank" rel="noopener" style="display:block; text-align:center" href="${escapeHtml(res.link)}">Open Telegram en druk op Start</a>
+      <p style="margin:8px 0 4px"><b>Andere telefoon?</b> Open daar Telegram, zoek <b>@${escapeHtml(res.bot)}</b>, druk op Start en stuur deze code:</p>
+      <div style="font:700 26px/1.2 monospace; letter-spacing:4px; text-align:center; margin:6px 0">${escapeHtml(res.code)}</div>
+      <p style="font-size:12px; margin:0">De code is 1 uur geldig.</p>`;
+    zien(vak, true);
+  }
+  async function koppel(doel, token){
+    tgStatus.textContent = 'Bot controleren…';
+    const res = await reminderApi('telegram-setup', token ? {token, doel} : {doel});
+    document.getElementById('tgToken').value = '';
+    toonTelegram({...tgLaatst, hasBot:true, bot:res.bot});
+    toonKoppelUitleg(res);
+    wachtOpKoppeling(doel);
+  }
+  const tokenFout = error => /token_invalid/.test(error.message)
+    ? 'Dat token klopt niet. Kopieer het opnieuw uit BotFather (het hele ding, met de dubbele punt).'
+    : error.message;
   function telegramKnoppen(){
-    tgOpnieuw.addEventListener('click', ()=>{ zien(tgSetup, true); zien(tgOpnieuw, false); });
+    document.getElementById('tgOpnieuw').addEventListener('click', ()=>{ zien(tgSetup, true); });
     document.getElementById('tgKoppel').addEventListener('click', async ()=>{
       const knop = document.getElementById('tgKoppel');
       const token = document.getElementById('tgToken').value.trim();
+      if(!token){ tgStatus.textContent = 'Plak eerst het token uit BotFather.'; return; }
       knop.disabled = true;
-      tgStatus.textContent = 'Bot controleren…';
-      try{
-        const res = await reminderApi('telegram-setup', token ? {token} : {});
-        document.getElementById('tgToken').value = '';
-        const link = document.getElementById('tgLink');
-        link.href = res.link;
-        zien(tgLinkRij, true);
-        zien(tgSetup, false);
-        tgStatus.textContent = `Bot @${res.bot} klaar. Tik op de knop, Telegram opent, druk daar op Start.`;
-        wachtOpKoppeling();
-      }catch(error){
-        tgStatus.textContent = /token_invalid/.test(error.message)
-          ? 'Dat token klopt niet. Kopieer het opnieuw uit BotFather (het hele ding, met de dubbele punt).'
-          : error.message;
-      }finally{ knop.disabled = false; }
+      try{ await koppel('werk', token); zien(tgSetup, false); }
+      catch(error){ tgStatus.textContent = tokenFout(error); }
+      finally{ knop.disabled = false; }
     });
-    testTg.addEventListener('click', async ()=>{
-      testTg.disabled = true;
-      try{ await reminderApi('test-telegram', {}); tgStatus.textContent = '✅ Test verstuurd. Kijk in Telegram.'; }
+    document.querySelectorAll('[data-koppel]').forEach(knop=>knop.addEventListener('click', async ()=>{
+      knop.disabled = true;
+      try{ await koppel(knop.dataset.koppel); }
+      catch(error){ tgStatus.textContent = tokenFout(error); }
+      finally{ knop.disabled = false; }
+    }));
+    document.querySelectorAll('[data-test]').forEach(knop=>knop.addEventListener('click', async ()=>{
+      const d = knop.dataset.test;
+      knop.disabled = true;
+      try{ await reminderApi('test-telegram', {doel:d}); document.getElementById(`tgSt-${d}`).textContent = '✅ Gekoppeld. Test verstuurd, kijk op die telefoon.'; }
       catch(error){ tgStatus.textContent = error.message; }
-      finally{ testTg.disabled = !tgGekoppeld; }
-    });
+      finally{ knop.disabled = !isGekoppeld(tgLaatst, d); }
+    }));
   }
-  async function wachtOpKoppeling(){
-    for(let i=0; i<60 && tgStatus.isConnected; i++){
+  async function wachtOpKoppeling(doel){
+    for(let i=0; i<300 && tgStatus.isConnected; i++){
       await new Promise(r=>setTimeout(r, 3000));
       if(!tgStatus.isConnected) return;
       try{
         const data = await reminderApi('status');
-        if(data.telegram?.linked){
-          zien(tgLinkRij, false);
+        if(isGekoppeld(data.telegram, doel) && !(doel==='werk' ? tgLaatst?.linked : tgLaatst?.linkedPrive)){
           toonTelegram(data.telegram);
-          tgTask.checked = true;
+          if(doel === 'werk') tgTask.checked = true; else tgDaily.checked = true;
           await reminderApi('settings', {daily_email:daily.checked, task_email:email.checked, task_push:push.checked,
-            task_telegram:true, daily_telegram:tgDaily.checked});
-          tgStatus.textContent = `✅ Gekoppeld met @${data.telegram.bot}. Meldingen bij taakstart staan aan.`;
+            task_telegram:tgTask.checked, daily_telegram:tgDaily.checked});
+          document.getElementById(`tgSt-${doel}`).textContent = doel === 'werk'
+            ? '✅ Gekoppeld. Taken overdag staan aan.' : '✅ Gekoppeld. Overzicht om 20:00 staat aan.';
           return;
         }
       }catch(e){ /* volgende poging */ }
