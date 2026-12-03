@@ -248,7 +248,7 @@ async function run(source){
   check('Vaste taak staat onder Urgent of Belangrijk',(sec('urgent').textContent+sec('belangrijk').textContent).includes('Fictieve weekronde'));
   check('Sectie Belangrijk heet Belangrijk (ingepland)',sec('belangrijk').querySelector('summary').textContent.includes('Belangrijk (ingepland)'));
   check('Subtaak met verstreken datum staat onder Belangrijk, niet onder Subtaken',sec('belangrijk').textContent.includes('Fictieve subtaak al belangrijk') && !sec('subtaken').textContent.includes('Fictieve subtaak al belangrijk'));
-  check('Subtaak met datum in de toekomst blijft bij Subtaken met de datum erbij',sec('subtaken').textContent.includes('Fictieve subtaak later belangrijk') && sec('subtaken').textContent.includes('belangrijk vanaf'));
+  check('Subtaak met datum in de toekomst gaat meteen naar Gepland met de datum erbij',sec('belangrijk').textContent.includes('Fictieve subtaak later belangrijk') && sec('belangrijk').textContent.includes('belangrijk vanaf') && !sec('subtaken').textContent.includes('Fictieve subtaak later belangrijk'));
   check('Subtaak staat alleen in subtakensectie',sec('subtaken').textContent.includes('Kleine fictieve klus') && !(sec('urgent').textContent+sec('belangrijk').textContent).includes('Kleine fictieve klus'));
   check('Afgeronde teamactie is weg (klaar = uit de lijst)',!doc.querySelector('#projLists').textContent.includes('Fictieve reservering'));
   sec('wacht_op').querySelector('summary').click();

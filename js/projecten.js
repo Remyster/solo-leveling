@@ -56,7 +56,7 @@ function takenSectieOpen(key, standaard=false){
 // Delegeren bestaat niet meer (v37): Remy doet zulke taken meteen. Oude subtaken met prioriteit
 // 'delegeren' staan daarom bij 🔥 Doen (zie oudeDelegeerTaak). Subtaken: leeg (= Rest). Vaste taken (herhaling) krijgen een eigen bak.
 const prioLabels = {urgent:'🔥 Doen', belangrijk:'📌 Gepland', delegeren:'🔥 Doen', rest:'🧩 Rest'};
-const oudeDelegeerTaak = t => t.taaktype==='subtaak' && t.prioriteit==='delegeren' && !subtaakNuBelangrijk(t);
+const oudeDelegeerTaak = t => t.taaktype==='subtaak' && t.prioriteit==='delegeren' && !subtaakGepland(t);
 const vandaagOfEerder = t => !!t.deadline && t.deadline <= isoDatum(new Date());
 
 // Een subtaak met belangrijk_vanaf schuift op die dag vanzelf door naar Belangrijk.
@@ -64,6 +64,11 @@ const vandaagOfEerder = t => !!t.deadline && t.deadline <= isoDatum(new Date());
 // deadline, en een subtaak hoort geen bericht te sturen.
 function subtaakNuBelangrijk(t){
   return t.taaktype==='subtaak' && !!t.belangrijk_vanaf && t.belangrijk_vanaf <= isoDatum(new Date());
+}
+// Zodra een subtaak een "Wordt belangrijk op"-datum heeft, is hij gepland: hij gaat meteen uit
+// Subtaken/Doen en staat onder 📌 Gepland op die datum (v43, Remy: "moet ook echt uit subtaken").
+function subtaakGepland(t){
+  return t.taaktype==='subtaak' && !!t.belangrijk_vanaf;
 }
 function fmtKorteDatum(iso){
   return new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL',{day:'numeric',month:'short'});
@@ -226,9 +231,9 @@ async function loadProjecten(){
   const secties = [
     // Een vaste taak staat in Vaste taken, en op de dag zelf (of te laat) ook bovenaan bij Doen.
     {key:'urgent', titel:'🔥 Doen', uitleg:'Urgent én belangrijk: nu, anders gaat het mis.', items:[...gewoneTaken.filter(t=>!isVasteTaak(t) && prioVan(t)==='urgent'), ...gewoneTaken.filter(t=>isVasteTaak(t) && vandaagOfEerder(t)), ...open.filter(t=>oudeDelegeerTaak(t) && t.status!=='wacht_op')], standaard:true},
-    {key:'belangrijk', titel:'📌 Gepland', uitleg:'Belangrijk, niet urgent: staat in je agenda. Zonder datum staat hij onder Plannen.', items:[...gewoneTaken.filter(t=>!isVasteTaak(t) && prioVan(t)==='belangrijk'), ...open.filter(t=>subtaakNuBelangrijk(t) && t.status!=='wacht_op')], standaard:true},
+    {key:'belangrijk', titel:'📌 Gepland', uitleg:'Belangrijk, niet urgent: staat in je agenda. Zonder datum staat hij onder Plannen.', items:[...gewoneTaken.filter(t=>!isVasteTaak(t) && prioVan(t)==='belangrijk'), ...open.filter(t=>subtaakGepland(t) && t.status!=='wacht_op')], standaard:true},
     {key:'vast', titel:'🔁 Vaste taken', uitleg:'Komen elke dag/week/maand vanzelf terug. Vinkje = deze keer gedaan.', items:gewoneTaken.filter(t=>isVasteTaak(t) && !vandaagOfEerder(t)), standaard:false},
-    {key:'subtaken', titel:'🧩 Rest', uitleg:'Niet urgent, niet belangrijk: tussendoor, als je tijd over hebt.', items:open.filter(t=>t.taaktype==='subtaak' && t.prioriteit!=='delegeren' && !subtaakNuBelangrijk(t) && t.status!=='wacht_op'), standaard:true},
+    {key:'subtaken', titel:'🧩 Rest', uitleg:'Niet urgent, niet belangrijk: tussendoor, als je tijd over hebt.', items:open.filter(t=>t.taaktype==='subtaak' && t.prioriteit!=='delegeren' && !subtaakGepland(t) && t.status!=='wacht_op'), standaard:true},
     {key:'wacht_op', titel:'⏳ Wacht op iemand', uitleg:statusUitleg.wacht_op, items:open.filter(t=>t.status==='wacht_op'), standaard:false}
   ];
   host.insertAdjacentHTML('beforeend', secties.map(s=>`
@@ -244,7 +249,7 @@ async function loadProjecten(){
 // Gepland: eerst wat al een datum heeft, daaronder "Plannen" = belangrijk maar nog zonder moment.
 function sectieInhoud(s){
   if(s.key !== 'belangrijk') return s.items.map(taskCard).join('');
-  const metDatum = s.items.filter(t=>t.deadline || t.belangrijk_vanaf), zonder = s.items.filter(t=>!t.deadline && !t.belangrijk_vanaf);
+  const metDatum = s.items.filter(t=>t.deadline || t.belangrijk_vanaf).sort((a,b)=>String(a.deadline||a.belangrijk_vanaf).localeCompare(String(b.deadline||b.belangrijk_vanaf))), zonder = s.items.filter(t=>!t.deadline && !t.belangrijk_vanaf);
   return (metDatum.length ? metDatum.map(taskCard).join('') : '<div class="empty-state">Nog niets met een datum.</div>')
     + (zonder.length ? `<div class="subsectie"><h4>🗓️ Plannen <small>nog zonder datum: geef het een moment</small><span class="telling">${zonder.length}</span></h4>${zonder.map(taskCard).join('')}</div>` : '');
 }
@@ -304,7 +309,7 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     <div class="field"><label>📍 Waar (locatie/URL)</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
     <div class="field"><label>👤 Wie (contactpersoon)</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
     ${t.taaktype==='subtaak' ? `<div class="field"><label>⏰ Wordt belangrijk op (optioneel)</label><input type="date" id="fBelangrijkVanaf" value="${t.belangrijk_vanaf||''}"></div>
-    <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum schuift de subtaak die dag vanzelf naar 📌 Gepland. Geen tijd en geen WhatsApp-herinnering.</p>` : `
+    <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum gaat de subtaak meteen naar 📌 Gepland, op die datum. Geen tijd en geen WhatsApp-herinnering.</p>` : `
     <div class="field"><label>📅 Deadline</label><input type="date" id="fDeadline" value="${t.deadline||''}">${snelDatumKnoppen('fDeadline')}</div>
     <div class="field"><label>⏰ Begintijd</label><input type="time" id="fBeginTijd" value="${(t.begin_tijd||'').slice(0,5)}">${snelTijdKnoppen('fBeginTijd')}</div>
     <div class="field"><label>⏰ Eindtijd (optioneel)</label><input type="time" id="fEindTijd" value="${(t.eind_tijd||'').slice(0,5)}"></div>`}
