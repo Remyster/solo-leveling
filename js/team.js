@@ -78,6 +78,7 @@ async function loadTeam(){
     if(version!==teamLoadVersion) return;
     teamItems=items;teamTasks=tasks;
     renderTeam();
+    teamGesprekLaden();
   }catch(error){
     if(version!==teamLoadVersion) return;
     host.innerHTML=`<p class="team-error" role="alert">${escapeHtml(teamError(error))}</p><button class="btn ghost" id="teamRetry">Opnieuw laden</button>`;
@@ -164,13 +165,14 @@ function renderTeam(){
     catch(error){toast('Teamactie openen mislukt: '+error.message);console.error(error);}
   }));
 }
-function openTeamSheet(id, soort='moment'){
+function openTeamSheet(id, soort='moment', vul={}){
   const original=id?teamItems.find(item=>item.id===id):null;
   if(id && !original){toast('Teamonderwerp niet gevonden; laad opnieuw');return;}
   const item=original || {
     soort,status:Object.keys(TEAM_STATUS[soort])[0],onderwerp:'',inhoud:'',
     activiteitstype:soort==='moment'?'koffie':null,datum:null,herzieningsdatum:null,
-    verantwoordelijke:'',helpers:'',checklist:Object.fromEntries(Object.keys(TEAM_CHECKS).map(key=>[key,false]))
+    verantwoordelijke:'',helpers:'',checklist:Object.fromEntries(Object.keys(TEAM_CHECKS).map(key=>[key,false])),
+    ...vul
   };
   soort=item.soort;
   openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
@@ -242,4 +244,149 @@ document.getElementById('teamFilters').addEventListener('click',event=>{
   teamFilter=button.dataset.teamFilter;
   document.querySelectorAll('[data-team-filter]').forEach(input=>input.classList.toggle('sel',input===button));
   loadTeam();
+});
+
+
+// ============ TEAM: OPEN VELD MET REACTIE (v46) ============
+// Remy typt wat hij gedaan heeft of wil doen. Haiku reageert kort met opties en stelt
+// hooguit 3 dingen voor om vast te leggen. Niets gaat er vanzelf in: een voorstel opent
+// het gewone formulier (met de privacycheck), pas Opslaan zet het in Team.
+let teamGesprek = [];
+
+function teamPraatContext(){
+  const vandaag=isoDatum(new Date());
+  const open=teamItems.filter(i=>i.status!=='afgerond' && i.status!=='vervallen').slice(0,25)
+    .map(i=>`- [${i.id}] ${i.soort}: ${i.onderwerp}${i.datum?` (${i.datum})`:''} · ${TEAM_STATUS[i.soort]?.[i.status]||i.status}`);
+  const acties=teamTasks.filter(t=>t.status!=='klaar').slice(0,15)
+    .map(t=>`- actie: ${t.titel}${t.deadline?` (${t.deadline})`:''}`);
+  return `Vandaag is ${vandaag} (${new Date().toLocaleDateString('nl-NL',{weekday:'long'})}).\nOPEN IN TEAM:\n${open.join('\n')||'(niets)'}\nOPEN ACTIES:\n${acties.join('\n')||'(geen)'}`;
+}
+
+const TEAM_PRAAT_SYSTEEM = `Je bent de sparringpartner van Remy, monteur bij drinkwaterbedrijf PWN en Pret-coördinator van zijn team: hij organiseert koffie, lunches, borrels, uitjes, feestdagen en attenties. Remy heeft ADHD: geef hem dus korte, concrete stappen, geen lappen tekst.
+
+Remy vertelt wat hij gedaan heeft, wil doen of wat er speelt. Reageer als een maat:
+- Heeft hij iets gedaan: erken het kort, en zeg wat logisch de volgende stap is.
+- Wil hij iets of twijfelt hij: geef 2 of 3 concrete opties ("probeer dit, of dit"), met per optie één regel waarom.
+- Max ~120 woorden. Spreektaal, Nederlands, geen opsommingen van regels of beleid.
+- Privacy: geen medische details, diagnoses of geboortedata vastleggen of vragen. Persoonlijke momenten (verjaardag, ziekte) alleen met instemming van die collega; zeg dat er hooguit bij als het speelt.
+- Budget, werktijd en goedkeuring bepaal jij niet: als het ertoe doet, zeg "even checken bij je leidinggevende".
+
+Stel daarnaast hooguit 3 dingen voor om vast te leggen, alleen als het echt iets toevoegt:
+- "moment": een teammoment of attentie (activiteitstype: koffie, lunch, borrel, uitje, feestdagen, verjaardag, attentie, overig), met datum als die bekend is.
+- "afspraak": een afspraak of besluit dat bevestigd moet worden.
+- "notitie": een idee of neutrale notitie.
+- "actie": een concrete taak, ALLEEN gekoppeld aan een bestaand onderwerp uit OPEN IN TEAM (koppel_id = het id tussen [ ]). Is er geen passend onderwerp, stel dan een moment of notitie voor.
+Bestaat iets al in OPEN IN TEAM, stel het dan niet opnieuw voor.
+
+Antwoord UITSLUITEND met geldige JSON:
+{"antwoord":"je reactie aan Remy","voorstellen":[{"soort":"moment|afspraak|notitie|actie","onderwerp":"max 8 woorden","inhoud":"korte neutrale omschrijving","datum":"YYYY-MM-DD of leeg","activiteitstype":"alleen bij moment","koppel_id":"alleen bij actie"}]}`;
+
+function teamVoorstelOpschonen(v){
+  const soort=['moment','afspraak','notitie','actie'].includes(v?.soort)?v.soort:null;
+  if(!soort) return null;
+  const datum=/^\d{4}-\d{2}-\d{2}$/.test(v.datum||'') && teamDate(v.datum) ? v.datum : null;
+  const uit={soort,onderwerp:String(v.onderwerp||'').trim().slice(0,120),inhoud:String(v.inhoud||'').trim().slice(0,2000),datum};
+  if(!uit.onderwerp) return null;
+  if(soort==='moment') uit.activiteitstype=Object.hasOwn(TEAM_TYPES,v.activiteitstype)?v.activiteitstype:'overig';
+  if(soort==='actie'){
+    if(!teamItems.some(i=>i.id===v.koppel_id)) return {...uit,soort:'notitie'};
+    uit.koppel_id=v.koppel_id;
+  }
+  return uit;
+}
+
+async function teamGesprekLaden(){
+  try{
+    teamGesprek=(await sb('work_team_gesprek?order=created_at.desc&limit=20')||[]).reverse();
+  }catch(error){
+    console.error('WerkHub Team gesprek',error);
+    const st=document.getElementById('teamPraatStatus');
+    if(st && /work_team_gesprek|schema cache/i.test(error.message)) st.textContent='Gesprek laden mislukt: de tabel work_team_gesprek ontbreekt nog.';
+  }
+  teamGesprekTonen();
+}
+
+function teamGesprekTonen(){
+  const host=document.getElementById('teamGesprek');
+  if(!host) return;
+  const wanneer=d=>new Date(d).toLocaleString('nl-NL',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  // Nieuwste bovenaan, zodat de reactie meteen onder het invoerveld staat.
+  host.innerHTML=[...teamGesprek].reverse().slice(0,8).map(r=>`
+    <div class="team-bericht ik"><span class="wanneer">Jij · ${escapeHtml(wanneer(r.created_at))}</span>${escapeHtml(r.vraag)}</div>
+    <div class="team-bericht ai"><span class="tekst">${escapeHtml(r.antwoord||'(geen reactie)')}</span>${(r.voorstellen||[]).map((v,i)=>`<div class="team-voorstel"><span>${({moment:'📅',afspraak:'🤝',notitie:'💡',actie:'✅'})[v.soort]||'•'} <b>${escapeHtml(v.onderwerp)}</b>${v.datum?` · ${escapeHtml(v.datum)}`:''}</span><button class="btn ghost" data-team-voorstel="${r.id}:${i}">➕ Zet erin</button></div>`).join('')}</div>`).join('');
+  host.querySelectorAll('[data-team-voorstel]').forEach(b=>b.addEventListener('click',()=>{
+    const [rid,idx]=b.dataset.teamVoorstel.split(':');
+    const v=teamGesprek.find(r=>r.id===rid)?.voorstellen?.[Number(idx)];
+    if(v) teamVoorstelOpenen(v);
+  }));
+}
+
+async function teamVoorstelOpenen(v){
+  try{
+    if(v.soort==='actie' && teamItems.some(i=>i.id===v.koppel_id)){
+      await openTaskSheet(null,'pwn',v.onderwerp,null,v.koppel_id);
+      const dl=document.getElementById('fDeadline');
+      if(dl && v.datum) dl.value=v.datum;
+      return;
+    }
+    const soort=v.soort==='actie'?'notitie':v.soort;
+    openTeamSheet(null,soort,{onderwerp:v.onderwerp,inhoud:v.inhoud,datum:v.datum||null,
+      ...(soort==='moment'?{activiteitstype:v.activiteitstype||'overig'}:{})});
+  }catch(error){toast('Openen mislukt: '+error.message);console.error(error);}
+}
+
+async function teamPraat(){
+  const veld=document.getElementById('teamPraatTekst');
+  const knop=document.getElementById('teamPraatGo');
+  const st=document.getElementById('teamPraatStatus');
+  const vraag=veld.value.trim();
+  if(!vraag){veld.focus();return;}
+  if(knop.disabled) return;
+  knop.disabled=true; st.textContent='Even denken…';
+  try{
+    // De laatste paar rondes gaan mee, zodat "doe optie 2" ook begrepen wordt.
+    const eerder=teamGesprek.slice(-4).flatMap(r=>[
+      {role:'user',content:r.vraag},
+      {role:'assistant',content:JSON.stringify({antwoord:r.antwoord,voorstellen:r.voorstellen||[]})}]);
+    const data=await aiMessages({
+      model:AI_MODEL,max_tokens:2000,output_config:AI_OPTS,
+      system:TEAM_PRAAT_SYSTEEM+'\n\n'+teamPraatContext(),
+      messages:[...eerder,{role:'user',content:vraag.slice(0,4000)}]
+    });
+    const raw=aiTekst(data);
+    let j={};
+    try{ j=JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]||'{}'); }catch(_){ j={antwoord:raw}; }
+    const antwoord=String(j.antwoord||raw||'').trim().slice(0,8000);
+    if(!antwoord) throw new Error('lege reactie van de AI');
+    const voorstellen=(Array.isArray(j.voorstellen)?j.voorstellen:[]).map(teamVoorstelOpschonen).filter(Boolean).slice(0,3);
+    let rij={id:crypto.randomUUID(),vraag,antwoord,voorstellen,created_at:new Date().toISOString()};
+    try{
+      const rows=await sb('work_team_gesprek',{method:'POST',body:JSON.stringify({vraag,antwoord,voorstellen})});
+      if(Array.isArray(rows) && rows[0]) rij=rows[0];
+      st.textContent='';
+    }catch(error){
+      console.error('WerkHub Team gesprek opslaan',error);
+      st.textContent='Reactie staat hieronder, maar bewaren mislukte: '+error.message;
+    }
+    teamGesprek.push(rij);
+    veld.value='';
+    teamGesprekTonen();
+  }catch(error){
+    console.error('WerkHub Team praat',error);
+    st.textContent='Reageren mislukt: '+error.message+'. Je tekst staat er nog.';
+  }finally{knop.disabled=false;}
+}
+
+document.getElementById('teamPraatGo').addEventListener('click',teamPraat);
+document.getElementById('teamPraatTekst').addEventListener('keydown',e=>{
+  if(e.key==='Enter' && (e.ctrlKey||e.metaKey)){e.preventDefault();teamPraat();}
+});
+document.getElementById('teamPraatSpraak').addEventListener('click',()=>{
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  const veld=document.getElementById('teamPraatTekst');
+  if(!SR){toast('Inspreken kan hier niet; gebruik de microfoon op je toetsenbord');veld.focus();return;}
+  const rec=new SR(); rec.lang='nl-NL';
+  rec.onresult=ev=>{const t=ev.results[0][0].transcript; veld.value=(veld.value.trim()?veld.value.trim()+' ':'')+t;};
+  rec.onerror=()=>veld.focus();
+  rec.start();
 });

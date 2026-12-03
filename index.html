@@ -145,6 +145,17 @@
       </ol>
       <p>[CONTROLEREN] Budget, werktijd, privacy en bevoegdheden worden niet door WerkHub bepaald.</p>
     </details>
+    <div class="card team-praat">
+      <label for="teamPraatTekst" class="team-praat-kop">💬 Wat speelt er in het team?</label>
+      <p class="hintje">Typ wat je gedaan hebt, wil doen of wat er speelt. Je krijgt een reactie met een paar opties, en wat je wilt bewaren zet je er met één tik in.</p>
+      <textarea id="teamPraatTekst" maxlength="4000" placeholder="Bijv. ik wil iets doen voor de kerst, maar weet niet wat. Of: koffie met taart geregeld voor vrijdag."></textarea>
+      <div class="team-actions">
+        <button class="btn primary" id="teamPraatGo">✨ Reageer</button>
+        <button class="btn ghost" id="teamPraatSpraak" aria-label="Inspreken">🎤 Inspreken</button>
+      </div>
+      <p id="teamPraatStatus" class="hintje" role="status"></p>
+      <div id="teamGesprek" aria-live="polite"></div>
+    </div>
     <div class="team-actions">
       <button class="btn primary" id="teamNieuwMoment">+ Moment / attentie</button>
       <button class="btn ghost" id="teamNieuweAfspraak">+ Afspraak / besluit</button>

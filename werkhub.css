@@ -65,6 +65,16 @@
   #tab-team .team-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;}
   #tab-team .team-actions .btn{flex:1 1 130px;font-size:13px;}
   .team-text{white-space:pre-wrap;overflow-wrap:anywhere;}
+  .team-praat textarea{width:100%;min-height:90px;box-sizing:border-box;border-radius:10px;padding:10px;font:inherit;font-size:15px;border:1px solid var(--border, #ccc);background:inherit;color:inherit;}
+  .team-praat-kop{display:block;font-weight:700;font-size:16px;margin-bottom:4px;}
+  .team-bericht{border-radius:12px;padding:10px 12px;margin:8px 0;font-size:14px;line-height:1.5;white-space:pre-wrap;}
+  .team-bericht.ai{white-space:normal;}
+  .team-bericht.ai .tekst{white-space:pre-wrap;display:block;}
+  .team-bericht.ik{background:var(--yellow-bg);margin-left:24px;}
+  .team-bericht.ai{background:var(--green-light);color:var(--text);margin-right:24px;}
+  .team-bericht .wanneer{display:block;font-size:11px;opacity:.6;margin-bottom:2px;}
+  .team-voorstel{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px dashed var(--green);border-radius:10px;padding:8px 10px;margin:6px 0;white-space:normal;}
+  .team-voorstel .btn{flex:0 0 auto;font-size:13px;}
   .team-error{color:var(--red);white-space:pre-wrap;}
   .team-warning{background:var(--yellow-bg);color:var(--text);border-radius:10px;padding:10px;font-size:13px;line-height:1.5;}
 
