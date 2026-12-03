@@ -165,3 +165,94 @@ alter table public.work_telegram
   add column if not exists link_code_prive text,
   add column if not exists link_code_prive_at timestamptz,
   add column if not exists linked_prive_at timestamptz;
+
+-- 7. (v46) Geen Telegram in het weekend: geen taakmeldingen op za/zo en geen
+--    overzicht over za/zo (vrijdag- en zaterdagavond). Zondagavond komt maandag wel.
+--    Lijstjesherinneringen die Remy zelf zet blijven gewoon komen.
+create or replace function public.work_claim_task_reminders(p_user_id uuid)
+ returns setof work_reminder_jobs
+ language plpgsql security definer
+ set search_path to 'public', 'pg_temp'
+as $function$
+declare
+  settings public.work_reminder_settings;
+  local_today date := (now() at time zone 'Europe/Amsterdam')::date;
+  overview_time timestamptz;
+begin
+  select * into settings from public.work_reminder_settings where user_id = p_user_id;
+  if not found then return; end if;
+  update public.work_reminder_settings set last_checked_at = now() where user_id = p_user_id;
+  overview_time := (local_today + time '20:00') at time zone 'Europe/Amsterdam';
+
+  -- Geen oude dagoverzichten alsnog sturen als de server pas morgen gestart wordt.
+  insert into public.work_reminder_jobs(user_id, kind, due_at)
+  select p_user_id, c.kind, overview_time
+  from (values ('daily_email', settings.daily_email),
+               ('daily_telegram', settings.daily_telegram)) c(kind, enabled)
+  where c.enabled and now() >= overview_time and overview_time >= settings.enabled_at
+    -- (v46) Telegram: geen overzicht over zaterdag of zondag. Zondagavond komt maandag wel.
+    and (c.kind <> 'daily_telegram' or extract(isodow from local_today + 1) < 6)
+  on conflict do nothing;
+
+  insert into public.work_reminder_jobs(user_id, task_id, kind, due_at)
+  select p_user_id, t.id, c.kind,
+    ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') - c.voor
+  from public.work_tasks t
+  cross join (values ('task_email', settings.task_email, interval '45 minutes'),
+                     ('task_push', settings.task_push, interval '45 minutes'),
+                     ('task_telegram', settings.task_telegram, interval '10 minutes')) c(kind, enabled, voor)
+  where t.project = 'pwn' and t.status <> 'klaar'
+    and t.deadline is not null and t.begin_tijd is not null and c.enabled
+    -- (v46) Telegram: in het weekend geen taakmeldingen.
+    and (c.kind <> 'task_telegram' or extract(isodow from t.deadline) < 6)
+    and ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') > now()
+    and ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') - c.voor
+      between settings.enabled_at and now()
+  on conflict do nothing;
+
+  -- Geannuleerde/verschoven/afgeronde taken en uitgeschakelde kanalen niet versturen.
+  update public.work_reminder_jobs j set status = 'cancelled'
+  where j.user_id = p_user_id and j.status in ('pending', 'sending') and j.item_id is null
+    and (
+      (j.kind like 'daily_%' and (
+        (j.kind = 'daily_email' and not settings.daily_email) or
+        (j.kind = 'daily_telegram' and not settings.daily_telegram) or
+        (j.due_at at time zone 'Europe/Amsterdam')::date <> local_today))
+      or (j.kind = 'task_email' and not settings.task_email)
+      or (j.kind = 'task_push' and not settings.task_push)
+      or (j.kind = 'task_telegram' and not settings.task_telegram)
+      or (j.task_id is not null and j.kind in ('task_email', 'task_push') and not exists (
+        select 1 from public.work_tasks t where t.id = j.task_id
+          and t.project = 'pwn' and t.status <> 'klaar'
+          and t.begin_tijd is not null and t.deadline is not null
+          and ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') > now()
+          and ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') - interval '45 minutes' = j.due_at
+      ))
+      or (j.task_id is not null and j.kind = 'task_telegram' and not exists (
+        select 1 from public.work_tasks t where t.id = j.task_id
+          and t.project = 'pwn' and t.status <> 'klaar'
+          and t.begin_tijd is not null and t.deadline is not null
+          and ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') - interval '10 minutes' <= j.due_at
+          and j.due_at < ((t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam') + interval '6 hours'
+      ))
+    );
+
+  -- Lease herstelt jobs als de server tijdens verzending stopt.
+  update public.work_reminder_jobs set status = 'failed', last_error = 'retry_limit'
+  where user_id = p_user_id and status in ('pending', 'sending')
+    and attempts >= 5 and available_at <= now();
+
+  return query
+  with candidates as (
+    select id from public.work_reminder_jobs
+    where user_id = p_user_id and status in ('pending', 'sending')
+      and available_at <= now() and due_at <= now() and attempts < 5
+    order by due_at limit 20 for update skip locked
+  )
+  update public.work_reminder_jobs j
+  set status = 'sending', attempts = j.attempts + 1,
+      available_at = now() + interval '5 minutes'
+  from candidates c where j.id = c.id returning j.*;
+end;
+$function$;
+
