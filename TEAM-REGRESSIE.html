@@ -233,7 +233,7 @@ async function run(source){
   await w.openTaskSheet(null,'pwn','',null,null,'subtaak');
   fill('fTitel','Fictieve subtaak later belangrijk');fill('fBelangrijkVanaf','2099-03-01');click('btnSaveTask');await tick();
   const subBelangrijk=db.tasks.find(row=>row.titel==='Fictieve subtaak al belangrijk');
-  check('Belangrijk-vanaf staat in eigen kolom, deadline blijft leeg (geen WhatsApp)',subBelangrijk?.belangrijk_vanaf==='2000-01-01' && subBelangrijk.deadline===null && subBelangrijk.taaktype==='subtaak');
+  check('Belangrijk-vanaf staat in eigen kolom, deadline blijft leeg (geen herinnering)',subBelangrijk?.belangrijk_vanaf==='2000-01-01' && subBelangrijk.deadline===null && subBelangrijk.taaktype==='subtaak');
   await w.openTaskSheet(null,'pwn');
   check('Herhaling kent Elke 2 weken',[...doc.querySelectorAll('#fHerhaling option')].some(o=>o.value==='tweewekelijks'));
   check('Prioknoppen heten Urgent (zsm) en Belangrijk (ingepland)',[...doc.querySelectorAll('#prioRow button')].map(b=>b.textContent).join('|')==='🔥 Urgent (zsm)|📌 Belangrijk (ingepland)');
@@ -278,11 +278,7 @@ async function run(source){
   check('Vandaag kiest de eerstvolgende taak op tijd en negeert ongedateerde subtaken',next?.titel==='Later vandaag');
   check('Urenherinnering verschijnt op werkdag na 15:00 zonder uren',w.urenHerinneringNodig([],new Date('2026-10-14T16:00:00')));
   check('Urenherinnering verdwijnt zodra vandaag uren zijn geboekt',!w.urenHerinneringNodig([{datum:'2026-10-14',uren:1}],new Date('2026-10-14T16:00:00')));
-  check('WhatsApp wake-up uitsluitend voor nieuwe persoonlijke gewone PWN-taak',
-    w.whatsappWakeVoorTaak({id:null,project:'pwn',teamId:null,taaktype:'taak'})
-    && !w.whatsappWakeVoorTaak({id:'bestaand',project:'pwn',teamId:null,taaktype:'taak'})
-    && !w.whatsappWakeVoorTaak({id:null,project:'pwn',teamId:'team',taaktype:'taak'})
-    && !w.whatsappWakeVoorTaak({id:null,project:'pwn',teamId:null,taaktype:'subtaak'}));
+  check('WhatsApp is weg (v44, Telegram via de server)',typeof w.whatsappWakeVoorTaak==='undefined');
   check('Geen dubbele taakopslag of AI-transport',calls.every(call=>/^(work_team|work_tasks)/.test(call.path)));
   output.style.color='green';
   output.textContent=results.join('\n')+`\n\n${results.length} controles geslaagd. Live SQL/RLS niet met deze mock bewezen.`;

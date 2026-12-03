@@ -217,9 +217,6 @@ async function dumpVerwerk({type, item, tekst, keuze, voorstel, titel, deadline,
     if(keuze==='delegeren') payload.prioriteit = 'delegeren';
     await sb('work_tasks', {method:'POST', body:JSON.stringify(payload)});
     await markeer(subtaak ? 'subtaak' : 'taak');
-    if(!subtaak && whatsappWakeVoorTaak({id:null, project:'pwn', teamId:null, taaktype:'taak'})){
-      reminderApi('dispatch-whatsapp', {}).catch(error=>console.warn('WerkHub WhatsApp wake-up mislukt', error?.message || 'request_failed'));
-    }
     return keuze==='delegeren' ? '🔥 Toegevoegd bij Doen' : subtaak ? '🧩 Toegevoegd bij Rest' : (keuze==='urgent' ? '🔥 Toegevoegd bij Doen' : '📌 Toegevoegd bij Gepland');
   }
 
@@ -238,9 +235,9 @@ async function dumpVerwerk({type, item, tekst, keuze, voorstel, titel, deadline,
   if(herinneringGewijzigd && herinner_at && new Date(herinner_at).getTime() <= Date.now()) throw new Error('Kies een tijdstip in de toekomst');
   if(herinner_at && herinneringGewijzigd){
     const status = await reminderApi('status');
-    if(!status.settings?.task_email && !status.settings?.task_push)
-      throw new Error('Zet eerst e-mail of push aan via Instellingen > Herinneringen');
-    if(status.settings?.task_push && !status.settings?.task_email && !status.subscriptions)
+    if(!status.settings?.task_email && !status.settings?.task_push && !status.settings?.task_telegram)
+      throw new Error('Zet eerst Telegram, e-mail of push aan via Instellingen > Meldingen');
+    if(status.settings?.task_push && !status.settings?.task_email && !status.settings?.task_telegram && !status.subscriptions)
       throw new Error('Registreer eerst je iPhone via Instellingen > Herinneringen');
   }
   const categorie = keuze==='kopen' ? 'kopen' : ((item.categorie && item.categorie!=='kopen') ? item.categorie : 'inbox');

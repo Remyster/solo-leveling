@@ -60,7 +60,7 @@ const oudeDelegeerTaak = t => t.taaktype==='subtaak' && t.prioriteit==='delegere
 const vandaagOfEerder = t => !!t.deadline && t.deadline <= isoDatum(new Date());
 
 // Een subtaak met belangrijk_vanaf schuift op die dag vanzelf door naar Belangrijk.
-// Bewust een eigen kolom en niet deadline: de WhatsApp-herinneringen kijken naar
+// Bewust een eigen kolom en niet deadline: de herinneringen kijken naar
 // deadline, en een subtaak hoort geen bericht te sturen.
 function subtaakNuBelangrijk(t){
   return t.taaktype==='subtaak' && !!t.belangrijk_vanaf && t.belangrijk_vanaf <= isoDatum(new Date());
@@ -284,10 +284,6 @@ function taskCard(t){
     </div>`;
 }
 
-function whatsappWakeVoorTaak({id, project, teamId, taaktype}){
-  return !id && project === 'pwn' && !teamId && (taaktype || 'taak') === 'taak';
-}
-
 async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype = 'taak'){
   let t = {titel:prefillTekst||'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', project, taaktype};
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
@@ -309,7 +305,7 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     <div class="field"><label>📍 Waar (locatie/URL)</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
     <div class="field"><label>👤 Wie (contactpersoon)</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
     ${t.taaktype==='subtaak' ? `<div class="field"><label>⏰ Wordt belangrijk op (optioneel)</label><input type="date" id="fBelangrijkVanaf" value="${t.belangrijk_vanaf||''}"></div>
-    <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum gaat de subtaak meteen naar 📌 Gepland, op die datum. Geen tijd en geen WhatsApp-herinnering.</p>` : `
+    <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum gaat de subtaak meteen naar 📌 Gepland, op die datum. Geen tijd en geen herinnering.</p>` : `
     <div class="field"><label>📅 Deadline</label><input type="date" id="fDeadline" value="${t.deadline||''}">${snelDatumKnoppen('fDeadline')}</div>
     <div class="field"><label>⏰ Begintijd</label><input type="time" id="fBeginTijd" value="${(t.begin_tijd||'').slice(0,5)}">${snelTijdKnoppen('fBeginTijd')}</div>
     <div class="field"><label>⏰ Eindtijd (optioneel)</label><input type="time" id="fEindTijd" value="${(t.eind_tijd||'').slice(0,5)}"></div>`}
@@ -442,7 +438,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
       payload.eind_tijd = eindTijd || null;
     }
     btn.disabled = true;
-    let wakeWhatsApp = false;
     try{
       const fileInput = document.getElementById('fBijlage');
       if(fileInput && fileInput.files[0]){
@@ -456,9 +451,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
       }else{
         const rows=await sb('work_tasks', {method:'POST', body: JSON.stringify(payload)});
         if(isTeam && (!Array.isArray(rows) || rows.length!==1)) throw new Error('Geen teamactie opgeslagen; controleer toegang en laad opnieuw');
-        wakeWhatsApp = whatsappWakeVoorTaak({
-          id, project, teamId: linkedTeamId, taaktype: payload.taaktype,
-        });
         if(dumpId) await sb(`work_items?id=eq.${dumpId}`, {method:'PATCH', body: JSON.stringify({gesorteerd:true})});
       }
     }catch(err){
@@ -481,12 +473,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     toast('Opgeslagen');
     if(isTeam) loadTeam();
     else { loadProjecten(); loadDumpSubtaken(); }
-    if(wakeWhatsApp){
-      reminderApi('dispatch-whatsapp', {}).catch(error=>{
-        console.warn('WerkHub WhatsApp wake-up mislukt', error?.message || 'request_failed');
-        toast('Taak opgeslagen; WhatsApp volgt via de automatische controle.');
-      });
-    }
   });
 }
 function pickPrio(p){

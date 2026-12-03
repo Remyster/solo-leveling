@@ -145,7 +145,7 @@ async function run(source){
   const sub=db.work_tasks.find(t=>t.titel==='Kabels opruimen in de kelder');
   check('Subtaak in PWN, zonder datum, volledige tekst als notitie',sub?.taaktype==='subtaak' && sub.deadline===null && sub.project==='pwn' && sub.notitie.includes('kelder'));
   check('Spoor in de Dump: gesorteerd en verwerkt als subtaak',db.work_items.some(r=>r.gesorteerd===true && r.verwerkt_als==='subtaak' && r.tekst.includes('kelder')));
-  check('Subtaak stuurt geen WhatsApp',wakes===0);
+  check('Subtaak wekt geen oude WhatsApp-route',wakes===0);
 
   // 2. AI kiest urgent met deadline
   aiAntwoord={bestemming:'urgent',titel:'Pomp Overveen lekt',deadline:'2099-01-02',waar:'Overveen',reden:'storing'};
@@ -155,7 +155,7 @@ async function run(source){
   await opslaan();
   const urg=db.work_tasks.find(t=>t.titel==='Pomp Overveen lekt');
   check('Urgente taak met prioriteit, deadline en waar',urg?.prioriteit==='urgent' && urg.deadline==='2099-01-02' && urg.waar==='Overveen' && urg.taaktype==='taak');
-  check('Nieuwe gewone taak wekt WhatsApp-controle, net als het taakformulier',wakes===1);
+  check('Nieuwe gewone taak wekt geen WhatsApp meer (v44)',wakes===0);
 
   // 3. Eigen keuze gaat voor
   aiAntwoord={bestemming:'notitie',titel:'Iets'};
