@@ -106,7 +106,7 @@ V44: TELEGRAM IN PLAATS VAN WHATSAPP
   instructiebestanden zijn weg; de tabellen work_whatsapp_* blijven staan (geen data wissen).
 - Telegram via een eigen bot van Remy. Instellingen > Meldingen: token van @BotFather plakken,
   Koppelen, in Telegram op Start drukken. Daarna staat "Telegram bij taakstart" vanzelf aan.
-  - 10 minuten voor een taak met begintijd: bericht met ✅ Klaar, ⏰ 15 min, ⏰ 1 uur.
+  - 5-20 minuten voor een taak (check elke 15 min, alleen ma-vr) met begintijd: bericht met ✅ Klaar, ⏰ 15 min, ⏰ 1 uur.
     Klaar bij een vaste taak schuift hem door in het ritme (zelfde als "Deze keer gedaan").
   - Herinneringen uit je lijstjes ook via Telegram (⏰ later zet herinner_at vooruit).
   - Optioneel overzicht om 20:00 voor morgen.

@@ -256,3 +256,6 @@ begin
 end;
 $function$;
 
+
+-- 8. (v47) Telegram 20 min vooraf (check draait weer elke 15 min). Zie migratie
+--    werkhub_telegram_20_min_vooraf: in sectie 4 en 7 wordt interval 10 minutes -> 20 minutes.
