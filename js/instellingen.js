@@ -135,9 +135,10 @@ async function openReminderSettings(){
     document.querySelectorAll('[data-test]').forEach(knop=>knop.addEventListener('click', async ()=>{
       const d = knop.dataset.test;
       knop.disabled = true;
-      try{ await reminderApi('test-telegram', {doel:d}); document.getElementById(`tgSt-${d}`).textContent = '✅ Gekoppeld. Test verstuurd, kijk op die telefoon.'; }
+      try{ await reminderApi('test-telegram', {doel:d}); document.getElementById(`tgSt-${d}`).textContent = '✅ Testbericht verstuurd (alleen door deze knop, het echte overzicht komt om 20:00).'; }
       catch(error){ tgStatus.textContent = error.message; }
-      finally{ knop.disabled = !isGekoppeld(tgLaatst, d); }
+      // Even dicht, zodat een dubbele tik geen twee testberichten stuurt.
+      finally{ setTimeout(()=>{ knop.disabled = !isGekoppeld(tgLaatst, d); }, 15000); }
     }));
   }
   async function wachtOpKoppeling(doel){
