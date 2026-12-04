@@ -201,6 +201,45 @@ function leesMsg(buf){
   };
 }
 
+// ---------- Originele mail privé bewaren (v49) ----------
+// Map werkhub-mail is NIET openbaar: alleen Remy's ingelogde account mag erin (RLS op
+// storage.objects). Er bestaat dus geen link die iemand anders kan openen; openen gaat
+// altijd met het login-token van dit moment.
+const MAIL_BUCKET = 'werkhub-mail';
+const MAIL_MAX_BYTES = 25 * 1024 * 1024;
+
+function mailToken(){
+  const token = getAccessToken();
+  if(!token) throw new Error('Log opnieuw in om de mail te bewaren');
+  return token;
+}
+async function mailBewaar(file, m){
+  if(file.size > MAIL_MAX_BYTES) throw new Error('Mail is groter dan 25 MB');
+  const ext = /\.msg$/i.test(file.name) ? 'msg' : 'eml';
+  const pad = `${new Date().toISOString().slice(0,7)}/${crypto.randomUUID()}.${ext}`;
+  const res = await fetch(`${SB_URL}/storage/v1/object/${MAIL_BUCKET}/${pad}`, {
+    method:'POST',
+    headers:{ apikey: SB_KEY, Authorization: `Bearer ${mailToken()}`, 'Content-Type':'application/octet-stream' },
+    body: file
+  });
+  if(!res.ok) throw new Error('Mail bewaren mislukt (' + res.status + ')');
+  return { pad, naam: String(file.name||`mail.${ext}`).slice(0,150),
+    onderwerp: String(m?.onderwerp||'').slice(0,200), van: String(m?.van||'').slice(0,120),
+    datum: m?.datum ? m.datum.toISOString() : null };
+}
+async function mailOpenen(pad, naam){
+  if(!/^[0-9]{4}-[0-9]{2}\/[0-9a-f-]{36}\.(msg|eml)$/.test(pad)) throw new Error('Ongeldige mail');
+  const res = await fetch(`${SB_URL}/storage/v1/object/authenticated/${MAIL_BUCKET}/${pad}`, {
+    headers:{ apikey: SB_KEY, Authorization: `Bearer ${mailToken()}` }
+  });
+  if(!res.ok) throw new Error('Mail ophalen mislukt (' + res.status + ')');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = String(naam||pad.split('/').pop()).replace(/[\\/:*?"<>|]/g,'_');
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 30000);
+}
+
 // Kort blok voor in de notitie van een taak.
 function mailNotitieBlok(m){
   const wanneer = m.datum ? m.datum.toLocaleString('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';

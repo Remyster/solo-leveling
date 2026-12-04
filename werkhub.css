@@ -277,3 +277,7 @@ details.prio-subtaken > summary{ box-shadow: inset 4px 0 0 #8fd3b0; }
 
 /* v42: ✕ verwijderen naast Bewerk / Gekocht */
 .sheet-actions .dump-weg{flex:0 0 auto; min-width:44px; color:var(--red,#c0392b);}
+  .mail-rij{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px dashed var(--teal, #4a9);border-radius:10px;padding:6px 8px;margin-top:6px;font-size:13px;}
+  .mail-rij span:first-child{min-width:0;overflow-wrap:anywhere;}
+  .mail-rij span:last-child{display:flex;gap:4px;flex:0 0 auto;}
+  .mail-rij .btn{font-size:12px;padding:6px 8px;min-height:36px;}

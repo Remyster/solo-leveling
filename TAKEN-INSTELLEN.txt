@@ -128,5 +128,8 @@ V48 — TAAK UIT EEN MAIL
   Nieuw Outlook / webmail: ... → Downloaden → .eml.
 - Onderwerp wordt de titel (als die leeg is), afzender gaat bij Wie, en afzender + datum +
   tekst (max 3000 tekens) komen in de notitie. Daarna zelf de datum kiezen.
-- Het mailbestand wordt NIET geüpload (de bijlagenmap is openbaar); alleen de tekst gaat
-  in de taak, en die staat achter de login. Bijlagen in de mail worden overgeslagen.
+- v49: het originele mailbestand wordt bij Opslaan privé bewaard in de map werkhub-mail
+  (niet openbaar, alleen Remy's account, max 25 MB). In de taak staat het onder 📧 met
+  "📥 Openen": dat downloadt de mail met je login, er bestaat geen deelbare link.
+  Ook een mail die niet te lezen is wordt bewaard. ✕ koppelt los, het bestand blijft staan.
+  Taak verwijderen laat de mail ook staan (bewust: nooit data wissen).

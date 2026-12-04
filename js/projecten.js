@@ -335,7 +335,8 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     </div>
     <div class="field"><label for="fMail">📧 Mail toevoegen (.msg of .eml)</label>
       <input type="file" id="fMail" accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook">
-      <div class="statushelp" id="fMailInfo">Sla de mail op uit Outlook en kies hem hier. Onderwerp, afzender en tekst komen in deze taak; het mailbestand zelf wordt nergens geüpload.</div>
+      <div class="statushelp" id="fMailInfo">Sla de mail op uit Outlook en kies hem hier. Onderwerp, afzender en tekst komen in deze taak, en de mail zelf wordt privé bewaard (alleen jouw account kan hem openen).</div>
+      <div id="fMailLijst"></div>
     </div>` : ''}
     <div class="field"><label>Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
     ${isTeam ? '<label class="team-warning" style="display:block"><input type="checkbox" id="teamTaskPrivacy"> Gecontroleerd: neutrale teamactie, geen gevoelige details of onnodige persoonsgegevens.</label>' : ''}
@@ -349,14 +350,43 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
   window._taskStatus = t.status;
   window._taskPrio = isTeam ? null : t.taaktype==='subtaak' ? (t.prioriteit==='delegeren' ? 'delegeren' : 'rest') : (t.prioriteit || null);
   window._taskBijlageUrl = t.bijlage_url || '';
+  // Mails bij deze taak: bewaarde (t.mails) en nog te uploaden (bij Opslaan).
+  window._taskMails = Array.isArray(t.mails) ? t.mails.slice() : [];
+  window._taskMailsNieuw = [];
+  const mailLijstTonen = ()=>{
+    const host = document.getElementById('fMailLijst');
+    if(!host) return;
+    const rij = (m, i, nieuw) => `<div class="mail-rij"><span>📧 <b>${escapeHtml(m.onderwerp || m.naam || 'mail')}</b>${m.van?` · ${escapeHtml(m.van)}`:''}${nieuw?' <i>(wordt bewaard bij Opslaan)</i>':''}</span>
+      <span>${nieuw?'':`<button type="button" class="btn ghost" data-mail-open="${i}">📥 Openen</button>`}<button type="button" class="btn ghost" data-mail-weg="${nieuw?'n':'b'}${i}" aria-label="Loskoppelen">✕</button></span></div>`;
+    host.innerHTML = window._taskMails.map((m,i)=>rij(m,i,false)).join('') + window._taskMailsNieuw.map((x,i)=>rij(x.meta,i,true)).join('');
+    host.querySelectorAll('[data-mail-open]').forEach(b=>b.addEventListener('click', async ()=>{
+      const m = window._taskMails[Number(b.dataset.mailOpen)];
+      b.disabled = true;
+      try{ await mailOpenen(m.pad, m.naam); }catch(e){ toast(e.message); }finally{ b.disabled = false; }
+    }));
+    host.querySelectorAll('[data-mail-weg]').forEach(b=>b.addEventListener('click', ()=>{
+      const k = b.dataset.mailWeg, i = Number(k.slice(1));
+      if(k[0]==='n') window._taskMailsNieuw.splice(i,1);
+      else if(confirm('Deze mail loskoppelen van de taak? Het bestand blijft privé bewaard.')) window._taskMails.splice(i,1);
+      mailLijstTonen();
+    }));
+  };
+  mailLijstTonen();
   const mailInput = document.getElementById('fMail');
   if(mailInput){
     mailInput.addEventListener('change', async ()=>{
       const file = mailInput.files[0];
       const info = document.getElementById('fMailInfo');
       if(!file) return;
+      if(file.size > MAIL_MAX_BYTES){ info.textContent = '⚠️ Deze mail is groter dan 25 MB.'; mailInput.value=''; return; }
+      // Ook als lezen mislukt bewaren we het origineel, zodat er niets verloren gaat.
+      const meta = { naam: file.name, onderwerp: file.name.replace(/\.(msg|eml)$/i,''), van:'', datum:null };
+      window._taskMailsNieuw.push({file, meta});
+      mailLijstTonen();
       try{
         const m = await leesMail(file);
+        Object.assign(meta, { onderwerp: m.onderwerp || meta.onderwerp, van: m.van || '', datum: m.datum || null });
+        mailLijstTonen();
         const titel = document.getElementById('fTitel');
         if(!titel.value.trim() && m.onderwerp) titel.value = m.onderwerp.slice(0,120);
         const wie = document.getElementById('fWie');
@@ -368,7 +398,7 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
         if(dl){ dl.scrollIntoView({behavior:'smooth', block:'center'}); dl.focus(); }
       }catch(error){
         console.error('WerkHub mail', error);
-        info.textContent = '⚠️ Mail lezen mislukt: ' + error.message + '. Probeer de mail als .eml op te slaan, of plak de tekst in de notitie.';
+        info.textContent = '⚠️ Mail lezen mislukt: ' + error.message + '. Het bestand wordt wel bewaard; zet zelf een titel en datum, of probeer hem als .eml.';
       }finally{ mailInput.value = ''; }
     });
     if(metMail) setTimeout(()=>mailInput.click(), 50);
@@ -472,6 +502,15 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
         toast('Bijlage uploaden…');
         payload.bijlage_url = await uploadFoto(fileInput.files[0]);
         window._taskBijlageUrl = payload.bijlage_url;
+      }
+      if(!isTeam && (window._taskMailsNieuw.length || window._taskMails.length || (id && Array.isArray(t.mails) && t.mails.length))){
+        if(window._taskMailsNieuw.length) toast('Mail privé bewaren…');
+        while(window._taskMailsNieuw.length){
+          const x = window._taskMailsNieuw[0];
+          window._taskMails.push(await mailBewaar(x.file, x.meta));
+          window._taskMailsNieuw.shift();
+        }
+        payload.mails = window._taskMails;
       }
       if(id){
         const rows=await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify(payload)});
