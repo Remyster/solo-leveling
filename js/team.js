@@ -1,31 +1,43 @@
-// ============ TEAM / PRET ============
+// ============ TEAM / PRET (v50: compact) ============
+// Eén invoerregel bovenaan, alles daaronder als korte regels die openklappen.
+// Geen formulieren, geen vinkjes vooraf, geen "weet je het zeker": wat je typt wordt
+// meteen bewaard, en weghalen kan ongedaan gemaakt worden.
 const TEAM_TYPES = {
   koffie:'Koffie', lunch:'Lunch', borrel:'Borrel', uitje:'Uitje',
-  feestdagen:'Kerst / feestdagen', verjaardag:'Verjaardag (met instemming)',
-  attentie:'Kaartje / cadeautje / attentie', overig:'Ander teammoment'
+  feestdagen:'Kerst / feestdagen', verjaardag:'Verjaardag', attentie:'Attentie', overig:'Ander teammoment'
 };
 const TEAM_STATUS = {
   moment:{idee:'Idee',afstemmen:'Afstemmen',gepland:'Gepland',afgerond:'Afgerond'},
-  afspraak:{nog_te_bevestigen:'Nog te bevestigen',bevestigd:'Bevestigd',vervallen:'Vervallen'},
-  notitie:{open:'Open',afgerond:'Afgerond'}
+  afspraak:{nog_te_bevestigen:'Open',bevestigd:'Klaar',vervallen:'Vervallen'},
+  notitie:{open:'Open',afgerond:'Klaar'},
+  vraag:{open:'Open',afgerond:'Beantwoord'},
+  idee:{open:'Open',afgerond:'Klaar'}
 };
-const TEAM_CHECKS = {
-  voorkeur:'Toestemming / voorkeur discreet gecheckt',
-  vrijwillig:'Inclusief en vrijblijvend; geen druk of verplichte bijdrage',
-  praktisch:'Praktische zaken afgestemd',
-  akkoord:'Eventuele voorafgaande goedkeuring volgens bevestigde afspraak geregeld',
-  kosten:'Kostenafhandeling volgens bevestigde afspraak geregeld'
+// Volgorde = volgorde van de knoppen. 'afspraak' is alleen voor oude rijen.
+const TEAM_SOORT = {
+  vraag:{emoji:'❓',naam:'Vraag',veld:'Antwoord (vul in als je het weet)'},
+  idee:{emoji:'💡',naam:'Idee',veld:'Uitwerking, wie, wat nodig'},
+  notitie:{emoji:'📝',naam:'Notitie',veld:'Notitie'},
+  moment:{emoji:'📅',naam:'Moment',veld:'Wat, waar, wie helpt'},
+  afspraak:{emoji:'🤝',naam:'Afspraak',veld:'Afspraak'}
 };
+const TEAM_CHECK_LEEG = {voorkeur:false,vrijwillig:false,praktisch:false,akkoord:false,kosten:false};
+// Vragen die Remy aan zijn leidinggevende gaat stellen; het antwoord vult hij later in.
 const TEAM_START = [
-  ['budget','Budget en goedkeuring','[CONTROLEREN] Is er budget? Hoeveel, waarvoor en wie keurt uitgaven vooraf goed?'],
-  ['kosten','Declaraties, cadeaus en inzamelingen','[CONTROLEREN] Welke regels gelden voor declaraties, cadeaus en vrijwillige inzamelingen?'],
-  ['werktijd','Werktijd en vooraf akkoord','[CONTROLEREN] Wat kan tijdens werktijd en wat vraagt vooraf akkoord?'],
-  ['privacy','Privacy en instemming','[CONTROLEREN] Welke privacyafspraken gelden voor verjaardagen, ziekte en persoonlijke gebeurtenissen? Geen medische details registreren.'],
-  ['praktisch','Praktische afstemming','[CONTROLEREN] Stem locaties, reserveringen, catering, alcohol, wensen rond eten/toegankelijkheid en communicatiekanalen af. Geen persoonlijke allergie- of medische lijst opslaan.'],
-  ['contact','Contactpersoon en vervanger','[CONTROLEREN] Wie is manager/contactpersoon voor toestemming en wie vervangt de Pret-coördinator?']
+  ['budget','Is er budget voor teamdingen? Hoeveel, en wie keurt het goed?'],
+  ['kosten','Hoe gaan declaraties, cadeaus en inzamelingen?'],
+  ['werktijd','Wat mag onder werktijd, en wat moet eerst akkoord?'],
+  ['privacy','Wat doen we met verjaardagen, ziekte en persoonlijke dingen?'],
+  ['praktisch','Hoe regelen we locatie, reservering, eten en uitnodigen?'],
+  ['contact','Wie is mijn contactpersoon, en wie vervangt mij?']
 ];
-let teamItems = [], teamTasks = [], teamFilter = 'overzicht', teamLoadVersion = 0;
+const TEAM_SEED_KEY = 'werkhubTeamSeedV2';
+let teamItems = [], teamTasks = [], teamFilter = 'alles', teamLoadVersion = 0;
+let teamNieuwSoort = (()=>{ try{ const s=localStorage.getItem('werkhubTeamSoort'); return TEAM_SOORT[s] && s!=='afspraak' ? s : 'vraag'; }catch(e){ return 'vraag'; } })();
+const teamOpen = new Set();
+const teamTimers = {};
 
+const teamIsKlaar = i => ['afgerond','bevestigd','vervallen'].includes(i.status);
 function teamDate(value){
   if(!value) return true;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -37,39 +49,43 @@ function teamText(value, label, max, required=false){
     throw new Error(label+': '+(required ? 'verplicht, ' : '')+'maximaal '+max+' tekens');
   }
 }
-function validateTeamItem(item){
-  if(!TEAM_STATUS[item.soort] || !Object.hasOwn(TEAM_STATUS[item.soort],item.status)) throw new Error('Ongeldige soort of status');
-  teamText(item.onderwerp,'Onderwerp',120,true);
-  teamText(item.inhoud,'Neutrale omschrijving / afspraak',2000);
-  teamText(item.verantwoordelijke,'Verantwoordelijke',120);
-  teamText(item.helpers,'Helpers',200);
-  if(!teamDate(item.datum) || !teamDate(item.herzieningsdatum)) throw new Error('Vul een geldige datum in');
-  if(item.soort==='moment' && !Object.hasOwn(TEAM_TYPES,item.activiteitstype)) throw new Error('Kies een activiteitstype');
-  if(item.soort!=='moment' && item.activiteitstype!==null) throw new Error('Activiteitstype hoort alleen bij momenten');
-  if(item.soort!=='afspraak' && item.herzieningsdatum!==null) throw new Error('Herzieningsdatum hoort alleen bij afspraken');
-  if(!item.checklist || Object.keys(item.checklist).length!==Object.keys(TEAM_CHECKS).length ||
-    Object.keys(TEAM_CHECKS).some(key=>typeof item.checklist[key]!=='boolean')) throw new Error('Ongeldige checklist');
-}
 function validateTeamTask(payload){
   teamText(payload.titel,'Wat',120,true);
-  teamText(payload.notitie,'Neutrale notitie',2000);
-  teamText(payload.wie,'Verantwoordelijke',120);
-  teamText(payload.waar,'Locatie',200);
-}
-function teamOptions(values, selected){
-  return Object.entries(values).map(([key,label])=>`<option value="${key}" ${selected===key?'selected':''}>${escapeHtml(label)}</option>`).join('');
+  teamText(payload.notitie,'Notitie',2000);
+  teamText(payload.wie,'Wie',120);
+  teamText(payload.waar,'Waar',200);
 }
 function teamError(error){
   console.error('WerkHub Team',error);
   const message=error.message || 'Onbekende fout';
   return /work_team|team_id|schema cache/i.test(message)
-    ? 'Team laden mislukt: '+message+'. Controleer of TEAM-MIGRATIE.sql is uitgevoerd; er wordt niets lokaal als vervanging opgeslagen.'
+    ? 'Team laden mislukt: '+message+'. Controleer of TEAM-MIGRATIE.sql en TEAM-COMPACT-MIGRATIE.sql zijn uitgevoerd.'
     : 'Team laden mislukt: '+message;
 }
+// Status en velden die horen bij een (nieuwe) soort, met behoud van "klaar of niet".
+function teamVeldenVoorSoort(item, soort, klaar=teamIsKlaar(item)){
+  const status = {
+    moment: klaar ? 'afgerond' : (item.soort==='moment' && !teamIsKlaar(item) ? item.status : (item.datum ? 'gepland' : 'idee')),
+    afspraak: klaar ? 'bevestigd' : 'nog_te_bevestigen'
+  }[soort] || (klaar ? 'afgerond' : 'open');
+  return {
+    soort, status,
+    activiteitstype: soort==='moment' ? (item.activiteitstype || 'overig') : null,
+    herzieningsdatum: soort==='afspraak' ? (item.herzieningsdatum || null) : null,
+    seed_key: ['vraag','afspraak'].includes(soort) ? (item.seed_key || null) : null
+  };
+}
+function teamOnderwerpUit(tekst){
+  const t=tekst.replace(/\s+/g,' ').trim();
+  if(t.length<=120) return {onderwerp:t, inhoud:''};
+  const kort=t.slice(0,117).replace(/\s+\S*$/,'');
+  return {onderwerp:(kort||t.slice(0,117))+'…', inhoud:tekst.trim().slice(0,2000)};
+}
+
 async function loadTeam(){
   const version=++teamLoadVersion;
   const host=document.getElementById('teamList');
-  host.innerHTML='<p role="status">Team laden…</p>';
+  if(!teamItems.length) host.innerHTML='<p role="status" class="hintje">Team laden…</p>';
   try{
     const [items,tasks]=await Promise.all([
       sb('work_team?order=created_at.desc'),
@@ -79,184 +95,286 @@ async function loadTeam(){
     teamItems=items;teamTasks=tasks;
     renderTeam();
     teamGesprekLaden();
+    teamBasisvragenErin();
   }catch(error){
     if(version!==teamLoadVersion) return;
     host.innerHTML=`<p class="team-error" role="alert">${escapeHtml(teamError(error))}</p><button class="btn ghost" id="teamRetry">Opnieuw laden</button>`;
     document.getElementById('teamRetry').addEventListener('click',loadTeam);
   }
 }
-function teamCard(item){
-  const pending=item.soort==='afspraak' && item.status==='nog_te_bevestigen';
-  return `<div class="card">
-    <div class="titel">${escapeHtml(item.onderwerp)}</div>
-    <div class="meta"><span class="badge ${pending?'wacht_op':'backlog'}">${pending?'[CONTROLEREN] ':''}${escapeHtml(TEAM_STATUS[item.soort][item.status])}</span>
-    ${item.activiteitstype?`<span>${escapeHtml(TEAM_TYPES[item.activiteitstype])}</span>`:''}
-    ${item.datum?`<span>${escapeHtml(item.datum)}</span>`:''}
-    ${item.verantwoordelijke?`<span>Verantwoordelijke: ${escapeHtml(item.verantwoordelijke)}</span>`:''}
-    ${item.helpers?`<span>Helpers: ${escapeHtml(item.helpers)}</span>`:''}
-    ${item.herzieningsdatum?`<span>Herzien: ${escapeHtml(item.herzieningsdatum)}</span>`:''}</div>
-    <p class="team-text">${escapeHtml(item.inhoud)}</p>
-    ${item.soort==='moment'?`<p class="hintje">Checklist: ${Object.keys(TEAM_CHECKS).filter(key=>item.checklist[key]).length}/5 afgestemd. Geen automatische goedkeuring.</p>`:''}
-    <div class="team-actions"><button class="btn ghost" data-team-edit="${item.id}">Bekijken / bewerken</button>
-    <button class="btn ghost" data-team-action="${item.id}">+ Open actie</button></div>
+// De 6 basisvragen staan er één keer vanzelf in. Haal je er een weg, dan komt hij niet terug.
+async function teamBasisvragenErin(){
+  try{ if(localStorage.getItem(TEAM_SEED_KEY)) return; }catch(e){ return; }
+  const missing=TEAM_START.filter(([key])=>!teamItems.some(i=>i.seed_key===key));
+  if(!missing.length){ try{ localStorage.setItem(TEAM_SEED_KEY,'1'); }catch(e){} return; }
+  const userId=getAuthSession()?.user?.id;
+  if(!userId) return;
+  try{
+    await sb('work_team?on_conflict=user_id,seed_key',{method:'POST',
+      body:JSON.stringify(missing.map(([key,onderwerp])=>({user_id:userId,seed_key:key,soort:'vraag',onderwerp,inhoud:'',status:'open'}))),
+      prefer:'resolution=ignore-duplicates,return=representation'});
+    try{ localStorage.setItem(TEAM_SEED_KEY,'1'); }catch(e){}
+    const items=await sb('work_team?order=created_at.desc');
+    teamItems=items; renderTeam();
+  }catch(error){ console.error('WerkHub Team basisvragen',error); }
+}
+
+function teamSorteer(rijen){
+  // Met datum eerst (dichtstbijzijnde bovenaan), daarna nieuwste eerst.
+  return [...rijen].sort((a,b)=>{
+    if(a.datum && b.datum) return a.datum.localeCompare(b.datum);
+    if(a.datum) return -1; if(b.datum) return 1;
+    return String(b.created_at).localeCompare(String(a.created_at));
+  });
+}
+function teamDatumKort(iso){
+  return new Date(iso+'T12:00:00').toLocaleDateString('nl-NL',{weekday:'short',day:'numeric',month:'short'});
+}
+function teamRij(item){
+  const s=TEAM_SOORT[item.soort]||TEAM_SOORT.notitie;
+  const klaar=teamIsKlaar(item), open=teamOpen.has(item.id);
+  const vandaag=isoDatum(new Date());
+  const acties=teamTasks.filter(t=>t.team_id===item.id && t.status!=='klaar').length;
+  const sub = item.soort==='vraag' && !item.inhoud.trim() ? '<span class="tm-leeg">nog geen antwoord</span>'
+    : item.inhoud.trim() ? `<span class="tm-sub">${escapeHtml(item.inhoud.trim().split('\n')[0].slice(0,90))}</span>` : '';
+  return `<div class="tm-rij${klaar?' klaar':''}${open?' open':''}" data-tm="${item.id}">
+    <div class="tm-kop">
+      <button type="button" class="tm-vink" data-tm-vink="${item.id}" aria-label="${klaar?'Weer open zetten':'Klaar'}" title="${klaar?'Weer open':'Klaar'}">${klaar?'✓':''}</button>
+      <button type="button" class="tm-titel" data-tm-open="${item.id}" aria-expanded="${open}">
+        <span class="tm-emoji">${s.emoji}</span>
+        <span class="tm-tekst"><b>${escapeHtml(item.onderwerp)}</b>${sub}</span>
+        ${item.datum?`<span class="tm-datum${item.datum<vandaag&&!klaar?' laat':''}">${escapeHtml(teamDatumKort(item.datum))}</span>`:''}
+        ${acties?`<span class="tm-datum">✅ ${acties}</span>`:''}
+      </button>
+    </div>
+    ${open?teamRijOpen(item):''}
   </div>`;
 }
-function teamActionCard(task){
-  const item=teamItems.find(row=>row.id===task.team_id);
-  return `<div class="card"><div class="titel">${escapeHtml(task.titel)}</div>
-    <div class="meta"><span class="badge ${task.status}">${escapeHtml(statusLabels[task.status])}</span>
-    ${task.deadline?`<span>${escapeHtml(fmtTaakDatumTijd(task))}</span>`:''}
-    ${task.wie?`<span>${escapeHtml(task.wie)}</span>`:''}</div>
-    <p class="hintje">${escapeHtml(item?.onderwerp || 'Gekoppeld teamonderwerp')}</p>
-    <button class="btn ghost" data-team-task="${task.id}">Bewerken / afronden</button></div>`;
+function teamRijOpen(item){
+  const s=TEAM_SOORT[item.soort]||TEAM_SOORT.notitie;
+  const soorten=Object.entries(TEAM_SOORT).filter(([k])=>k!=='afspraak' || item.soort==='afspraak');
+  return `<div class="tm-body">
+    <input type="text" class="tm-in" data-tm-veld="onderwerp" maxlength="120" value="${escapeHtml(item.onderwerp)}" aria-label="Onderwerp">
+    <textarea class="tm-in" data-tm-veld="inhoud" maxlength="2000" placeholder="${escapeHtml(s.veld)}…" aria-label="${escapeHtml(s.veld)}">${escapeHtml(item.inhoud)}</textarea>
+    <div class="tm-soorten" role="group" aria-label="Soort">${soorten.map(([k,v])=>`<button type="button" data-tm-soort="${k}" class="${k===item.soort?'sel':''}">${v.emoji} ${v.naam}</button>`).join('')}</div>
+    <div class="tm-onder">
+      <label class="tm-dat">📅 <input type="date" data-tm-veld="datum" value="${item.datum||''}" aria-label="Datum (optioneel)"></label>
+      ${item.soort==='moment'?`<select data-tm-veld="activiteitstype" aria-label="Soort moment">${Object.entries(TEAM_TYPES).map(([k,v])=>`<option value="${k}" ${item.activiteitstype===k?'selected':''}>${escapeHtml(v)}</option>`).join('')}</select>`:''}
+      <span class="tm-bewaard" aria-live="polite"></span>
+    </div>
+    ${teamTasks.filter(t=>t.team_id===item.id).map(t=>`<button type="button" class="tm-actie" data-team-task="${t.id}">${t.status==='klaar'?'✓':'✅'} ${escapeHtml(t.titel)}${t.deadline?` · ${escapeHtml(fmtTaakDatumTijd(t))}`:''}</button>`).join('')}
+    <div class="tm-knoppen">
+      <button type="button" class="btn ghost" data-team-action="${item.id}">+ Actie met datum</button>
+      <button type="button" class="btn ghost" data-tm-weg="${item.id}" aria-label="Weghalen">🗑</button>
+    </div>
+  </div>`;
+}
+function teamActieRij(t){
+  const item=teamItems.find(i=>i.id===t.team_id);
+  return `<button type="button" class="tm-actie" data-team-task="${t.id}">${t.status==='klaar'?'✓':'✅'} <b>${escapeHtml(t.titel)}</b>${t.deadline?` · ${escapeHtml(fmtTaakDatumTijd(t))}`:''}${item?` <small>${escapeHtml(item.onderwerp)}</small>`:''}</button>`;
 }
 function renderTeam(){
-  const today=isoDatum(new Date());
   const host=document.getElementById('teamList');
-  const missing=TEAM_START.filter(([key])=>!teamItems.some(item=>item.seed_key===key));
-  let html=missing.length ? `<div class="team-warning"><b>[CONTROLEREN] Nog te bevestigen</b>
-    <ul>${missing.map(([,title,text])=>`<li><b>${escapeHtml(title)}</b>: ${escapeHtml(text)}</li>`).join('')}</ul>
-    <p>Bewaar deze ${missing.length} basisvragen om ze te bewerken. Ze worden nooit automatisch bevestigd.</p><button class="btn ghost" id="teamSetup">Basisvragen toevoegen</button><p id="teamSetupError" role="alert"></p></div>`:'';
-  function group(title,rows,renderer,empty){
-    return `<h3>${title}</h3>${rows.length?rows.map(renderer).join(''):`<p class="empty-state">${empty}</p>`}`;
-  }
-  if(teamFilter==='overzicht'){
-    const moments=teamItems.filter(item=>item.soort==='moment' && item.status!=='afgerond');
-    const next=moments.filter(item=>item.datum && item.datum>=today).sort((a,b)=>a.datum.localeCompare(b.datum)).slice(0,3);
-    const overdue=moments.filter(item=>item.datum && item.datum<today);
-    const review=teamItems.filter(item=>item.soort==='afspraak' && (item.status==='nog_te_bevestigen' ||
-      (item.status==='bevestigd' && item.herzieningsdatum && item.herzieningsdatum<=today)));
-    html+=group('Eerstvolgende momenten',next,teamCard,'Nog geen aankomend teammoment.');
-    if(overdue.length) html+=group('Verstreken, nog niet afgerond',overdue,teamCard,'');
-    html+=group('Open acties',teamTasks.filter(task=>task.status!=='klaar'),teamActionCard,'Geen open teamacties.');
-    html+=group('[CONTROLEREN] Afspraken te controleren',review,teamCard,'Geen afspraken die nu gecontroleerd moeten worden.');
-    html+='<p class="hintje">Momenten zonder datum vind je bij Momenten. Bespreek elk kwartaal vrijwilligheid, inclusie, belasting en afspraken. Noteer de kwartaalcheck als teamactie.</p>';
-  }else if(teamFilter==='acties'){
-    html+=group('Open acties',teamTasks.filter(task=>task.status!=='klaar'),teamActionCard,'Geen open teamacties.');
-    html+=group('Afgeronde acties',teamTasks.filter(task=>task.status==='klaar'),teamActionCard,'Nog geen afgeronde teamacties.');
+  const telling=k=> k==='alles' ? teamItems.filter(i=>!teamIsKlaar(i)).length
+    : k==='acties' ? teamTasks.filter(t=>t.status!=='klaar').length
+    : teamItems.filter(i=>i.soort===k && !teamIsKlaar(i)).length;
+  document.querySelectorAll('[data-team-filter]').forEach(b=>{
+    b.classList.toggle('sel',b.dataset.teamFilter===teamFilter);
+    const n=telling(b.dataset.teamFilter);
+    b.querySelector('.n')?.replaceChildren(n?String(n):'');
+  });
+  let html='';
+  if(teamFilter==='acties'){
+    const open=teamTasks.filter(t=>t.status!=='klaar'), klaar=teamTasks.filter(t=>t.status==='klaar');
+    html=open.length?open.map(teamActieRij).join(''):'<p class="hintje">Geen open acties. Open een vraag of idee en tik "+ Actie met datum".</p>';
+    if(klaar.length) html+=`<details class="tm-klaar"><summary>✓ Klaar (${klaar.length})</summary>${klaar.map(teamActieRij).join('')}</details>`;
   }else{
-    html+=group({moment:'Momenten & attenties',afspraak:'Afspraken & besluiten',notitie:'Ideeën & neutrale notities'}[teamFilter],
-      teamItems.filter(item=>item.soort===teamFilter),teamCard,'Nog niets hier. Gebruik de knop hierboven om iets toe te voegen.');
+    const rijen=teamItems.filter(i=>teamFilter==='alles' || i.soort===teamFilter || (teamFilter==='notitie' && i.soort==='afspraak'));
+    const open=teamSorteer(rijen.filter(i=>!teamIsKlaar(i))), klaar=rijen.filter(teamIsKlaar);
+    if(teamFilter==='alles'){
+      const acties=teamTasks.filter(t=>t.status!=='klaar');
+      if(acties.length) html+=`<div class="tm-acties-kop">✅ Acties</div>${acties.slice(0,3).map(teamActieRij).join('')}${acties.length>3?`<button type="button" class="tm-meer" data-team-ga="acties">nog ${acties.length-3} acties →</button>`:''}`;
+    }
+    html+=open.length?open.map(teamRij).join(''):'<p class="hintje">Niets open. Typ hierboven wat je kwijt wilt.</p>';
+    if(klaar.length) html+=`<details class="tm-klaar"${klaar.some(i=>teamOpen.has(i.id))?' open':''}><summary>✓ Klaar (${klaar.length})</summary>${klaar.map(teamRij).join('')}</details>`;
   }
   host.innerHTML=html;
-  const setup=document.getElementById('teamSetup');
-  if(setup) setup.addEventListener('click',async()=>{
-    setup.disabled=true;
-    try{
-      const userId=getAuthSession()?.user?.id;
-      if(!userId) throw new Error('Log opnieuw in voordat je basisvragen toevoegt');
-      const payload=missing.map(([key,onderwerp,inhoud])=>({
-        user_id:userId,seed_key:key,soort:'afspraak',onderwerp,inhoud,status:'nog_te_bevestigen'
-      }));
-      await sb('work_team?on_conflict=user_id,seed_key',{method:'POST',body:JSON.stringify(payload),prefer:'resolution=ignore-duplicates,return=representation'});
-      await loadTeam();
-    }catch(error){
-      document.getElementById('teamSetupError').textContent='Toevoegen mislukt: '+error.message;
-      console.error('WerkHub Team basisvragen',error);setup.disabled=false;
+}
+
+// ---- Opslaan (autosave per regel) ----
+async function teamBewaar(id, velden, rij){
+  const item=teamItems.find(i=>i.id===id);
+  if(!item) return;
+  const label=rij?.querySelector('.tm-bewaard');
+  if('onderwerp' in velden){ velden.onderwerp=velden.onderwerp.trim(); if(!velden.onderwerp){ if(label) label.textContent='Onderwerp mag niet leeg'; return; } }
+  if('datum' in velden && !teamDate(velden.datum||'')){ if(label) label.textContent='Ongeldige datum'; return; }
+  if(label) label.textContent='bewaren…';
+  try{
+    const rows=await sb(`work_team?id=eq.${id}`,{method:'PATCH',body:JSON.stringify({...velden,updated_at:new Date().toISOString()})});
+    if(!Array.isArray(rows) || rows.length!==1) throw new Error('niets bewaard, laad opnieuw');
+    Object.assign(item,rows[0]);
+    if(label && label.isConnected) label.textContent='✓ bewaard';
+  }catch(error){
+    console.error('WerkHub Team bewaren',error);
+    if(label && label.isConnected) label.textContent='⚠️ Bewaren mislukt: '+error.message;
+    else toast('Bewaren mislukt: '+error.message);
+  }
+}
+function teamBewaarStraks(id, veld, waarde, rij){
+  const key=id+':'+veld;
+  clearTimeout(teamTimers[key]);
+  const label=rij.querySelector('.tm-bewaard'); if(label) label.textContent='…';
+  teamTimers[key]=setTimeout(()=>{ delete teamTimers[key]; teamBewaar(id,{[veld]:waarde},rij); },700);
+}
+function teamBewaarNu(){
+  // Bij dichtklappen of wegtikken: wat nog in de wacht staat meteen bewaren.
+  Object.keys(teamTimers).forEach(key=>{
+    clearTimeout(teamTimers[key]); delete teamTimers[key];
+    const [id,veld]=key.split(':');
+    const rij=document.querySelector(`.tm-rij[data-tm="${id}"]`);
+    const el=rij?.querySelector(`[data-tm-veld="${veld}"]`);
+    if(el) teamBewaar(id,{[veld]:veld==='datum'?(el.value||null):el.value},rij);
+  });
+}
+
+async function teamNieuw(tekst, soort){
+  const {onderwerp,inhoud}=teamOnderwerpUit(tekst);
+  if(!onderwerp) return null;
+  const leeg={datum:null};
+  const payload={onderwerp,inhoud,...teamVeldenVoorSoort(leeg,soort,false),checklist:{...TEAM_CHECK_LEEG}};
+  delete payload.seed_key;
+  const rows=await sb('work_team',{method:'POST',body:JSON.stringify(payload)});
+  if(!Array.isArray(rows) || rows.length!==1) throw new Error('niets bewaard, controleer toegang');
+  teamItems.unshift(rows[0]);
+  return rows[0];
+}
+
+async function teamWeg(id){
+  const item=teamItems.find(i=>i.id===id);
+  if(!item) return;
+  if(teamTasks.some(t=>t.team_id===id)){ toast('Er hangen acties aan; haal die eerst weg of zet ze op klaar'); return; }
+  try{
+    const rows=await sb(`work_team?id=eq.${id}`,{method:'DELETE'});
+    if(!Array.isArray(rows) || rows.length!==1) throw new Error('niets weggehaald, laad opnieuw');
+    teamItems=teamItems.filter(i=>i.id!==id); teamOpen.delete(id); renderTeam();
+    toastActie(`🗑 Weg: ${item.onderwerp.slice(0,40)}`,'Ongedaan',async()=>{
+      const terug={...item}; delete terug.updated_at;
+      const r=await sb('work_team',{method:'POST',body:JSON.stringify(terug)});
+      if(Array.isArray(r) && r[0]){ teamItems.unshift(r[0]); renderTeam(); }
+    });
+  }catch(error){ toast('Weghalen mislukt: '+error.message); }
+}
+
+// ---- Klikken en typen in de lijst (één set listeners op de host) ----
+(function teamLijstKoppelen(){
+  const host=document.getElementById('teamList');
+  host.addEventListener('click',async e=>{
+    const b=e.target.closest('button'); if(!b) return;
+    if(b.dataset.tmOpen){
+      const id=b.dataset.tmOpen;
+      teamBewaarNu();
+      // Eén tegelijk open: zo blijft de lijst kort.
+      const wasOpen=teamOpen.has(id);
+      teamOpen.clear();
+      if(!wasOpen) teamOpen.add(id);
+      renderTeam();
+      if(teamOpen.has(id)){
+        const rij=host.querySelector(`.tm-rij[data-tm="${id}"]`);
+        const it=teamItems.find(i=>i.id===id);
+        const veld=rij?.querySelector('textarea');
+        if(veld && it && !it.inhoud) veld.focus({preventScroll:true});
+      }
+    }else if(b.dataset.tmVink){
+      const id=b.dataset.tmVink, item=teamItems.find(i=>i.id===id); if(!item) return;
+      teamBewaarNu();
+      const velden=teamVeldenVoorSoort(item,item.soort,!teamIsKlaar(item));
+      const oud=item.status;
+      item.status=velden.status; renderTeam();
+      try{
+        await teamBewaar(id,{status:velden.status});
+        if(teamIsKlaar(item)) toastActie(`✓ ${item.onderwerp.slice(0,40)}`,'Ongedaan',async()=>{ item.status=oud; renderTeam(); await teamBewaar(id,{status:oud}); renderTeam(); });
+      }finally{ renderTeam(); }
+    }else if(b.dataset.tmSoort){
+      const rij=b.closest('.tm-rij'), id=rij.dataset.tm, item=teamItems.find(i=>i.id===id);
+      if(!item || item.soort===b.dataset.tmSoort) return;
+      teamBewaarNu();
+      await teamBewaar(id,teamVeldenVoorSoort(item,b.dataset.tmSoort),rij);
+      renderTeam();
+    }else if(b.dataset.tmWeg){
+      teamWeg(b.dataset.tmWeg);
+    }else if(b.dataset.teamAction){
+      teamBewaarNu();
+      try{ await openTaskSheet(null,'pwn','',null,b.dataset.teamAction); }
+      catch(error){ toast('Actie openen mislukt: '+error.message); console.error(error); }
+    }else if(b.dataset.teamTask){
+      try{ await openTaskSheet(b.dataset.teamTask,'pwn'); }
+      catch(error){ toast('Actie openen mislukt: '+error.message); console.error(error); }
+    }else if(b.dataset.teamGa){
+      teamFilter=b.dataset.teamGa; renderTeam();
     }
   });
-  host.querySelectorAll('[data-team-edit]').forEach(button=>button.addEventListener('click',()=>openTeamSheet(button.dataset.teamEdit)));
-  host.querySelectorAll('[data-team-action]').forEach(button=>button.addEventListener('click',async()=>{
-    try{await openTaskSheet(null,'pwn','',null,button.dataset.teamAction);}
-    catch(error){toast('Teamactie openen mislukt: '+error.message);console.error(error);}
-  }));
-  host.querySelectorAll('[data-team-task]').forEach(button=>button.addEventListener('click',async()=>{
-    try{await openTaskSheet(button.dataset.teamTask,'pwn');}
-    catch(error){toast('Teamactie openen mislukt: '+error.message);console.error(error);}
-  }));
+  host.addEventListener('input',e=>{
+    const el=e.target.closest('[data-tm-veld]'); if(!el) return;
+    const rij=el.closest('.tm-rij'), veld=el.dataset.tmVeld;
+    if(veld==='datum' || veld==='activiteitstype'){
+      teamBewaar(rij.dataset.tm,{[veld]:el.value||null},rij);
+      return;
+    }
+    teamBewaarStraks(rij.dataset.tm,veld,el.value,rij);
+  });
+  host.addEventListener('focusout',e=>{ if(e.target.matches?.('[data-tm-veld]')) teamBewaarNu(); });
+  window.addEventListener('pagehide',teamBewaarNu);
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden) teamBewaarNu(); });
+})();
+
+// ---- Snel toevoegen ----
+function teamSoortKiezen(soort){
+  teamNieuwSoort=soort;
+  try{ localStorage.setItem('werkhubTeamSoort',soort); }catch(e){}
+  document.querySelectorAll('[data-team-nieuw]').forEach(b=>b.classList.toggle('sel',b.dataset.teamNieuw===soort));
+  const veld=document.getElementById('teamSnelTekst');
+  veld.placeholder={vraag:'Welke vraag wil je stellen?',idee:'Wat is je idee?',notitie:'Wat wil je onthouden?',moment:'Welk moment? (koffie, lunch, uitje…)'}[soort];
 }
-function openTeamSheet(id, soort='moment', vul={}){
-  const original=id?teamItems.find(item=>item.id===id):null;
-  if(id && !original){toast('Teamonderwerp niet gevonden; laad opnieuw');return;}
-  const item=original || {
-    soort,status:Object.keys(TEAM_STATUS[soort])[0],onderwerp:'',inhoud:'',
-    activiteitstype:soort==='moment'?'koffie':null,datum:null,herzieningsdatum:null,
-    verantwoordelijke:'',helpers:'',checklist:Object.fromEntries(Object.keys(TEAM_CHECKS).map(key=>[key,false])),
-    ...vul
-  };
-  soort=item.soort;
-  openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
-    <h2>${id?'Bewerken':'Nieuw'}: ${ {moment:'moment / attentie',afspraak:'afspraak / besluit',notitie:'idee / notitie'}[soort]}</h2>
-    <p class="team-warning">Alleen neutrale teaminformatie. Geen medische details, geboortedata of privégegevens. Persoonlijke momenten alleen met instemming. Deelname en bijdragen blijven vrijwillig.</p>
-    <div class="field"><label for="teamOnderwerp">Onderwerp</label><input id="teamOnderwerp" type="text" maxlength="120" value="${escapeHtml(item.onderwerp)}"></div>
-    ${soort==='moment'?`<div class="field"><label for="teamType">Type</label><select id="teamType">${teamOptions(TEAM_TYPES,item.activiteitstype)}</select></div>`:''}
-    <div class="field"><label for="teamInhoud">${soort==='afspraak'?'Afspraak / besluit en wie dit bevestigt':'Korte neutrale omschrijving / notitie'}</label><textarea id="teamInhoud" maxlength="2000">${escapeHtml(item.inhoud)}</textarea></div>
-    <div class="field"><label for="teamDatum">Datum (optioneel, geen geboortedatum)</label><input id="teamDatum" type="date" value="${item.datum||''}"></div>
-    <div class="field"><label for="teamOwner">Organisator / verantwoordelijke (rol of korte naam)</label><input id="teamOwner" type="text" maxlength="120" value="${escapeHtml(item.verantwoordelijke)}"></div>
-    <div class="field"><label for="teamHelpers">Helpers / vervanger (optioneel)</label><input id="teamHelpers" type="text" maxlength="200" value="${escapeHtml(item.helpers)}"></div>
-    <div class="field"><label for="teamStatus">Status</label><select id="teamStatus">${teamOptions(TEAM_STATUS[soort],item.status)}</select></div>
-    ${soort==='afspraak'?`<p class="hintje">Nog te bevestigen = [CONTROLEREN]. Kies Bevestigd pas nadat Remy/team/manager de inhoud heeft bevestigd. Een verlopen herzieningsdatum betekent opnieuw controleren.</p>
-      <div class="field"><label for="teamReview">Herzieningsdatum (optioneel)</label><input id="teamReview" type="date" value="${item.herzieningsdatum||''}"></div>`:''}
-    ${soort==='moment'?`<div class="checklist">${Object.entries(TEAM_CHECKS).map(([key,label])=>`<label><input type="checkbox" data-team-check="${key}" ${item.checklist[key]?'checked':''}><span>${escapeHtml(label)}</span></label>`).join('')}</div>
-      <p class="hintje">Vink alleen af wat echt afgestemd is. Ontbrekende PWN-regels blijven [CONTROLEREN]; een vinkje maakt geen nieuwe regel.</p>`:''}
-    <label class="team-warning" style="display:block;margin-top:12px"><input type="checkbox" id="teamPrivacy"> Ik heb gecontroleerd: geen gevoelige details of onnodige persoonsgegevens; persoonlijke momenten zijn afgestemd.</label>
-    <p id="teamFormError" class="team-error" role="alert"></p>
-    <div class="sheet-actions"><button class="btn primary" id="teamSave">Opslaan</button></div>
-    ${id?'<button class="btn ghost" id="teamAddAction" style="width:100%;margin-top:12px">+ Actie bij dit onderwerp</button>':''}`);
-  const action=document.getElementById('teamAddAction');
-  if(action) action.addEventListener('click',()=>{
-    if(!confirm('Niet-opgeslagen wijzigingen in dit onderwerp gaan verloren. Naar een nieuwe actie?')) return;
-    openTaskSheet(null,'pwn','',null,id).catch(error=>{toast('Actie openen mislukt: '+error.message);console.error(error);});
-  });
-  const save=document.getElementById('teamSave');
-  const errorBox=document.getElementById('teamFormError');
-  const privacy=document.getElementById('teamPrivacy');
-  document.getElementById('sheetHost').querySelectorAll('input:not(#teamPrivacy),textarea,select').forEach(input=>{
-    input.addEventListener('input',()=>{privacy.checked=false;});
-  });
-  save.addEventListener('click',async()=>{
-    if(save.disabled) return;
-    errorBox.textContent='';
-    try{
-      if(!document.getElementById('teamPrivacy').checked) throw new Error('Controleer en bevestig eerst de privacy en instemming');
-      const payload={
-        soort,onderwerp:document.getElementById('teamOnderwerp').value.trim(),
-        inhoud:document.getElementById('teamInhoud').value.trim(),
-        activiteitstype:soort==='moment'?document.getElementById('teamType').value:null,
-        datum:document.getElementById('teamDatum').value||null,
-        herzieningsdatum:soort==='afspraak'?(document.getElementById('teamReview').value||null):null,
-        verantwoordelijke:document.getElementById('teamOwner').value.trim(),
-        helpers:document.getElementById('teamHelpers').value.trim(),
-        status:document.getElementById('teamStatus').value,
-        checklist:soort==='moment'?Object.fromEntries([...document.querySelectorAll('[data-team-check]')].map(input=>[input.dataset.teamCheck,input.checked])):Object.fromEntries(Object.keys(TEAM_CHECKS).map(key=>[key,false]))
-      };
-      validateTeamItem(payload);
-      if(payload.status==='bevestigd' && (!original || original.status!=='bevestigd' || original.inhoud!==payload.inhoud || original.onderwerp!==payload.onderwerp)){
-        if(!confirm('Is deze exacte afspraak daadwerkelijk bevestigd door Remy/team/manager? WerkHub bepaalt geen PWN-regels.')) return;
-      }
-      save.disabled=true;
-      const rows=await sb(id?`work_team?id=eq.${id}`:'work_team',{method:id?'PATCH':'POST',body:JSON.stringify(payload)});
-      if(!Array.isArray(rows) || rows.length!==1) throw new Error('Geen wijziging opgeslagen; controleer toegang en laad opnieuw');
-      if(save.isConnected) closeSheet();
-      toast('Teamonderwerp opgeslagen');await loadTeam();
-    }catch(error){
-      errorBox.textContent='Opslaan mislukt: '+error.message;
-      console.error('WerkHub Team opslaan',error);
-    }finally{save.disabled=false;}
-  });
-}
-document.getElementById('teamNieuwMoment').addEventListener('click',()=>openTeamSheet(null,'moment'));
-document.getElementById('teamNieuweAfspraak').addEventListener('click',()=>openTeamSheet(null,'afspraak'));
-document.getElementById('teamNieuweNotitie').addEventListener('click',()=>openTeamSheet(null,'notitie'));
+document.querySelectorAll('[data-team-nieuw]').forEach(b=>b.addEventListener('click',()=>{ teamSoortKiezen(b.dataset.teamNieuw); document.getElementById('teamSnelTekst').focus(); }));
+teamSoortKiezen(teamNieuwSoort);
+document.getElementById('teamSnelForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const veld=document.getElementById('teamSnelTekst'), knop=document.getElementById('teamSnelBtn');
+  const tekst=veld.value.trim();
+  if(!tekst){ veld.focus(); return; }
+  if(knop.disabled) return;
+  knop.disabled=true;
+  try{
+    const item=await teamNieuw(tekst,teamNieuwSoort);
+    veld.value='';
+    if(teamFilter!=='alles' && teamFilter!==item.soort) teamFilter='alles';
+    renderTeam();
+    const rij=document.querySelector(`.tm-rij[data-tm="${item.id}"]`);
+    rij?.classList.add('nieuw');
+    toast(`${TEAM_SOORT[item.soort].emoji} Erin gezet`);
+  }catch(error){
+    toast('Toevoegen mislukt: '+error.message+'. Je tekst staat er nog.');
+    console.error('WerkHub Team toevoegen',error);
+  }finally{ knop.disabled=false; veld.focus(); }
+});
 document.getElementById('teamFilters').addEventListener('click',event=>{
   const button=event.target.closest('[data-team-filter]');
   if(!button) return;
+  teamBewaarNu();
   teamFilter=button.dataset.teamFilter;
-  document.querySelectorAll('[data-team-filter]').forEach(input=>input.classList.toggle('sel',input===button));
-  loadTeam();
+  renderTeam();
 });
 
 
-// ============ TEAM: OPEN VELD MET REACTIE (v46) ============
-// Remy typt wat hij gedaan heeft of wil doen. Haiku reageert kort met opties en stelt
-// hooguit 3 dingen voor om vast te leggen. Niets gaat er vanzelf in: een voorstel opent
-// het gewone formulier (met de privacycheck), pas Opslaan zet het in Team.
+// ============ TEAM: SPARREN MET AI (v46, compact in v50) ============
+// Remy typt wat er speelt. Haiku reageert kort met opties en stelt hooguit 3 dingen voor.
+// "Zet erin" zet het meteen in de lijst; een actie opent het taakformulier (die heeft een datum nodig).
 let teamGesprek = [];
 
 function teamPraatContext(){
   const vandaag=isoDatum(new Date());
-  const open=teamItems.filter(i=>i.status!=='afgerond' && i.status!=='vervallen').slice(0,25)
-    .map(i=>`- [${i.id}] ${i.soort}: ${i.onderwerp}${i.datum?` (${i.datum})`:''} · ${TEAM_STATUS[i.soort]?.[i.status]||i.status}`);
+  const open=teamItems.filter(i=>!teamIsKlaar(i)).slice(0,25)
+    .map(i=>`- [${i.id}] ${i.soort}: ${i.onderwerp}${i.datum?` (${i.datum})`:''}${i.inhoud?` — ${i.inhoud.slice(0,120)}`:''}`);
   const acties=teamTasks.filter(t=>t.status!=='klaar').slice(0,15)
     .map(t=>`- actie: ${t.titel}${t.deadline?` (${t.deadline})`:''}`);
   return `Vandaag is ${vandaag} (${new Date().toLocaleDateString('nl-NL',{weekday:'long'})}).\nOPEN IN TEAM:\n${open.join('\n')||'(niets)'}\nOPEN ACTIES:\n${acties.join('\n')||'(geen)'}`;
@@ -269,28 +387,30 @@ Remy vertelt wat hij gedaan heeft, wil doen of wat er speelt. Reageer als een ma
 - Vraagt hij hoe hij iets aanpakt: geef een kort stappenplan (max 5 stappen) dat hij morgen kan doen: wie aanspreken, wat regelen, wanneer.
 - Wil hij iets of twijfelt hij: geef 2 of 3 concrete opties ("probeer dit, of dit"), met per optie één regel waarom.
 - Max ~150 woorden. Spreektaal, Nederlands, geen opsommingen van regels of beleid.
-- Privacy: geen medische details, diagnoses of geboortedata vastleggen of vragen. Persoonlijke momenten (verjaardag, ziekte) alleen met instemming van die collega; zeg dat er hooguit bij als het speelt.
-- Budget, werktijd en goedkeuring bepaal jij niet: als het ertoe doet, zeg "even checken bij je leidinggevende".
+- Geen medische details of geboortedata vragen of vastleggen. Persoonlijke momenten alleen als die collega dat wil; zeg dat er hooguit kort bij als het speelt.
+- Budget, werktijd en goedkeuring bepaal jij niet: als het ertoe doet, stel het voor als vraag aan zijn leidinggevende.
 
 Stel daarnaast hooguit 3 dingen voor om vast te leggen, alleen als het echt iets toevoegt:
+- "vraag": iets wat Remy moet navragen (bij leidinggevende of team).
+- "idee": een idee om uit te werken.
 - "moment": een teammoment of attentie (activiteitstype: koffie, lunch, borrel, uitje, feestdagen, verjaardag, attentie, overig), met datum als die bekend is.
-- "afspraak": een afspraak of besluit dat bevestigd moet worden.
-- "notitie": een idee of neutrale notitie.
-- "actie": een concrete taak, ALLEEN gekoppeld aan een bestaand onderwerp uit OPEN IN TEAM (koppel_id = het id tussen [ ]). Is er geen passend onderwerp, stel dan een moment of notitie voor.
+- "notitie": iets om te onthouden.
+- "actie": een concrete taak met datum, ALLEEN gekoppeld aan een bestaand onderwerp uit OPEN IN TEAM (koppel_id = het id tussen [ ]). Is er geen passend onderwerp, stel dan een idee of moment voor.
 Bestaat iets al in OPEN IN TEAM, stel het dan niet opnieuw voor.
 
 Antwoord UITSLUITEND met geldige JSON:
-{"antwoord":"je reactie aan Remy","voorstellen":[{"soort":"moment|afspraak|notitie|actie","onderwerp":"max 8 woorden","inhoud":"korte neutrale omschrijving","datum":"YYYY-MM-DD of leeg","activiteitstype":"alleen bij moment","koppel_id":"alleen bij actie"}]}`;
+{"antwoord":"je reactie aan Remy","voorstellen":[{"soort":"vraag|idee|moment|notitie|actie","onderwerp":"max 12 woorden","inhoud":"korte omschrijving","datum":"YYYY-MM-DD of leeg","activiteitstype":"alleen bij moment","koppel_id":"alleen bij actie"}]}`;
 
 function teamVoorstelOpschonen(v){
-  const soort=['moment','afspraak','notitie','actie'].includes(v?.soort)?v.soort:null;
+  let soort=['vraag','idee','moment','notitie','actie','afspraak'].includes(v?.soort)?v.soort:null;
   if(!soort) return null;
+  if(soort==='afspraak') soort='vraag';
   const datum=/^\d{4}-\d{2}-\d{2}$/.test(v.datum||'') && teamDate(v.datum) ? v.datum : null;
   const uit={soort,onderwerp:String(v.onderwerp||'').trim().slice(0,120),inhoud:String(v.inhoud||'').trim().slice(0,2000),datum};
   if(!uit.onderwerp) return null;
   if(soort==='moment') uit.activiteitstype=Object.hasOwn(TEAM_TYPES,v.activiteitstype)?v.activiteitstype:'overig';
   if(soort==='actie'){
-    if(!teamItems.some(i=>i.id===v.koppel_id)) return {...uit,soort:'notitie'};
+    if(!teamItems.some(i=>i.id===v.koppel_id)) return {...uit,soort:'idee'};
     uit.koppel_id=v.koppel_id;
   }
   return uit;
@@ -311,14 +431,20 @@ function teamGesprekTonen(){
   const host=document.getElementById('teamGesprek');
   if(!host) return;
   const wanneer=d=>new Date(d).toLocaleString('nl-NL',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
-  // Nieuwste bovenaan, zodat de reactie meteen onder het invoerveld staat.
-  host.innerHTML=[...teamGesprek].reverse().slice(0,8).map(r=>`
+  const emoji=s=>({moment:'📅',afspraak:'❓',vraag:'❓',idee:'💡',notitie:'📝',actie:'✅'})[s]||'•';
+  // Nieuwste bovenaan; oudere rondes ingeklapt achter "eerder".
+  const rondes=[...teamGesprek].reverse().slice(0,8);
+  const ronde=r=>`
     <div class="team-bericht ik"><span class="wanneer">Jij · ${escapeHtml(wanneer(r.created_at))}</span>${escapeHtml(r.vraag)}</div>
-    <div class="team-bericht ai"><span class="tekst">${escapeHtml(r.antwoord||'(geen reactie)')}</span>${(r.voorstellen||[]).map((v,i)=>`<div class="team-voorstel"><span>${({moment:'📅',afspraak:'🤝',notitie:'💡',actie:'✅'})[v.soort]||'•'} <b>${escapeHtml(v.onderwerp)}</b>${v.datum?` · ${escapeHtml(v.datum)}`:''}</span><button class="btn ghost" data-team-voorstel="${r.id}:${i}">➕ Zet erin</button></div>`).join('')}</div>`).join('');
-  host.querySelectorAll('[data-team-voorstel]').forEach(b=>b.addEventListener('click',()=>{
+    <div class="team-bericht ai"><span class="tekst">${escapeHtml(r.antwoord||'(geen reactie)')}</span>${(r.voorstellen||[]).map((v,i)=>`<div class="team-voorstel"><span>${emoji(v.soort)} <b>${escapeHtml(v.onderwerp)}</b>${v.datum?` · ${escapeHtml(v.datum)}`:''}</span><button class="btn ghost" data-team-voorstel="${r.id}:${i}">➕ Zet erin</button></div>`).join('')}</div>`;
+  host.innerHTML=rondes.length ? ronde(rondes[0]) + (rondes.length>1?`<details class="tm-klaar"><summary>Eerder (${rondes.length-1})</summary>${rondes.slice(1).map(ronde).join('')}</details>`:'') : '';
+  host.querySelectorAll('[data-team-voorstel]').forEach(b=>b.addEventListener('click',async()=>{
     const [rid,idx]=b.dataset.teamVoorstel.split(':');
     const v=teamGesprek.find(r=>r.id===rid)?.voorstellen?.[Number(idx)];
-    if(v) teamVoorstelOpenen(v);
+    if(!v) return;
+    b.disabled=true;
+    const gelukt=await teamVoorstelOpenen(v);
+    b.textContent=gelukt?'✓ Erin':'➕ Zet erin'; b.disabled=!!gelukt;
   }));
 }
 
@@ -327,13 +453,21 @@ async function teamVoorstelOpenen(v){
     if(v.soort==='actie' && teamItems.some(i=>i.id===v.koppel_id)){
       await openTaskSheet(null,'pwn',v.onderwerp,null,v.koppel_id);
       const dl=document.getElementById('fDeadline');
-      if(dl && v.datum) dl.value=v.datum;
-      return;
+      if(dl && v.datum){ dl.value=v.datum; dl.dispatchEvent(new Event('input',{bubbles:true})); }
+      return false;
     }
-    const soort=v.soort==='actie'?'notitie':v.soort;
-    openTeamSheet(null,soort,{onderwerp:v.onderwerp,inhoud:v.inhoud,datum:v.datum||null,
-      ...(soort==='moment'?{activiteitstype:v.activiteitstype||'overig'}:{})});
-  }catch(error){toast('Openen mislukt: '+error.message);console.error(error);}
+    const soort=['vraag','idee','moment','notitie'].includes(v.soort)?v.soort:'idee';
+    const item=await teamNieuw(v.onderwerp,soort);
+    const extra={};
+    if(v.inhoud) extra.inhoud=v.inhoud;
+    if(v.datum) extra.datum=v.datum;
+    if(soort==='moment' && v.activiteitstype) extra.activiteitstype=v.activiteitstype;
+    if(v.datum && soort==='moment') extra.status='gepland';
+    if(Object.keys(extra).length) await teamBewaar(item.id,extra);
+    renderTeam();
+    toast(`${TEAM_SOORT[soort].emoji} Erin gezet`);
+    return true;
+  }catch(error){ toast('Erin zetten mislukt: '+error.message); console.error(error); return false; }
 }
 
 async function teamPraat(){

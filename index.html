@@ -112,63 +112,42 @@
 
   <!-- ===== TAB: PWN ===== -->
   <section id="tab-projecten" class="hidden">
-    <details class="card">
-      <summary>Hoe werken de bakken?</summary>
-      <p>Volgens de Eisenhower-matrix:<br>
-      <b>🔥 Doen</b> (urgent + belangrijk): nu, anders gaat het mis.<br>
-      <b>📌 Gepland</b> (belangrijk, niet urgent): staat in je agenda. Heeft hij nog geen datum, dan staat hij daaronder bij <b>🗓️ Plannen</b>: geef het een moment.<br>
-      <b>🔁 Vaste taken:</b> komen elke dag/week/maand vanzelf terug; op de dag zelf schuiven ze naar Doen. Afspraken zoals een vaste meeting staan gewoon in je agenda.<br>
-      <b>🧩 Rest</b> (niet urgent, niet belangrijk): tussendoor. Geef je een subtaak een datum bij ⏰ Wordt belangrijk op, dan gaat hij meteen naar Gepland, op die datum.<br>
-      <b>⏳ Wacht op iemand:</b> je kunt niet verder tot iemand reageert of iets geleverd wordt.<br>
-      <b>☐ Vinkje:</b> klaar, en weg uit de lijst (even Ongedaan mogelijk). Een 🔁 vaste taak schuift door naar de volgende keer.<br>
-      Zonder gekozen soort telt een taak met deadline binnen 2 dagen als urgent.</p>
-    </details>
     <div id="projLists"></div>
   </section>
 
   <!-- ===== TAB: TEAM / PRET ===== -->
   <section id="tab-team" class="hidden">
-    <h2>Team / Pret</h2>
-    <p class="hintje">Initiëren, samen organiseren en overzicht houden. Dit is jouw teamdossier, niet een gedeeld portaal voor collega's.</p>
-    <details class="card">
-      <summary>Werkwijze, vrijwilligheid en privacy</summary>
-      <p>De Pret-coördinator initieert en bewaakt het overzicht. Organiseren en helpen kunnen teamtaken zijn. Spreek een vervanger af.</p>
-      <p>Activiteiten, kaartjes en bijdragen zijn vrijwillig. Geen druk om mee te doen of geld in te leggen.</p>
-      <p>Verjaardagen en persoonlijke momenten alleen vastleggen met instemming. Geen medische details, geboortedata, diagnoses, privécontactgegevens of andere gevoelige informatie. Vraag discreet of een bericht of kaartje gewenst is. Een neutrale notitie als ‘attentie afgestemd’ volstaat.</p>
-      <ol>
-        <li>Idee noteren en helper afspreken.</li>
-        <li>Wens van de collega en relevante afspraken controleren.</li>
-        <li>Activiteit, kosten en eventuele voorafgaande toestemming afstemmen.</li>
-        <li>Vrijblijvend uitnodigen en praktisch organiseren.</li>
-        <li>Afronden, kosten volgens bevestigde afspraken verwerken en neutraal evalueren.</li>
-        <li>Elk kwartaal samen evalueren: inclusief, redelijke belasting en actuele afspraken?</li>
-      </ol>
-      <p>[CONTROLEREN] Budget, werktijd, privacy en bevoegdheden worden niet door WerkHub bepaald.</p>
-    </details>
-    <div class="card team-praat">
-      <label for="teamPraatTekst" class="team-praat-kop">💬 Wat speelt er in het team?</label>
-      <p class="hintje">Typ wat je gedaan hebt, wil doen of wat er speelt. Je krijgt een reactie met een paar opties, en wat je wilt bewaren zet je er met één tik in.</p>
-      <textarea id="teamPraatTekst" maxlength="4000" placeholder="Bijv. ik wil iets doen voor de kerst, maar weet niet wat. Of: koffie met taart geregeld voor vrijdag."></textarea>
+    <form class="card tm-snel" id="teamSnelForm" autocomplete="off">
+      <div class="tm-soorten" role="group" aria-label="Wat voeg je toe?">
+        <button type="button" data-team-nieuw="vraag">❓ Vraag</button>
+        <button type="button" data-team-nieuw="idee">💡 Idee</button>
+        <button type="button" data-team-nieuw="notitie">📝 Notitie</button>
+        <button type="button" data-team-nieuw="moment">📅 Moment</button>
+      </div>
+      <div class="tm-snelrij">
+        <input type="text" id="teamSnelTekst" maxlength="2000" enterkeyhint="done" aria-label="Typ en druk op Enter">
+        <button class="btn primary" type="submit" id="teamSnelBtn" aria-label="Toevoegen">+</button>
+      </div>
+    </form>
+    <div class="filterrow tm-filters" id="teamFilters" aria-label="Laat zien">
+      <button data-team-filter="alles" class="sel">Alles <span class="n"></span></button>
+      <button data-team-filter="vraag">❓ <span class="n"></span></button>
+      <button data-team-filter="idee">💡 <span class="n"></span></button>
+      <button data-team-filter="notitie">📝 <span class="n"></span></button>
+      <button data-team-filter="moment">📅 <span class="n"></span></button>
+      <button data-team-filter="acties">✅ <span class="n"></span></button>
+    </div>
+    <div id="teamList" aria-live="polite"></div>
+    <details class="card team-praat">
+      <summary class="team-praat-kop">💬 Sparren: wat speelt er?</summary>
+      <textarea id="teamPraatTekst" maxlength="4000" placeholder="Bijv. ik wil iets doen voor de kerst, maar weet niet wat."></textarea>
       <div class="team-actions">
         <button class="btn primary" id="teamPraatGo">✨ Reageer</button>
-        <button class="btn ghost" id="teamPraatSpraak" aria-label="Inspreken">🎤 Inspreken</button>
+        <button class="btn ghost" id="teamPraatSpraak" aria-label="Inspreken">🎤</button>
       </div>
       <p id="teamPraatStatus" class="hintje" role="status"></p>
       <div id="teamGesprek" aria-live="polite"></div>
-    </div>
-    <div class="team-actions">
-      <button class="btn primary" id="teamNieuwMoment">+ Moment / attentie</button>
-      <button class="btn ghost" id="teamNieuweAfspraak">+ Afspraak / besluit</button>
-      <button class="btn ghost" id="teamNieuweNotitie">+ Idee / notitie</button>
-    </div>
-    <div class="filterrow" id="teamFilters" aria-label="Teamonderdelen">
-      <button data-team-filter="overzicht" class="sel">Overzicht</button>
-      <button data-team-filter="moment">Momenten</button>
-      <button data-team-filter="afspraak">Afspraken</button>
-      <button data-team-filter="notitie">Ideeën / notities</button>
-      <button data-team-filter="acties">Acties</button>
-    </div>
-    <div id="teamList" aria-live="polite"></div>
+    </details>
   </section>
 
   <!-- ===== TAB: WORKLOAD (uren) ===== -->

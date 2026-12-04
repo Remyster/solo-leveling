@@ -133,3 +133,12 @@ V48 — TAAK UIT EEN MAIL
   "📥 Openen": dat downloadt de mail met je login, er bestaat geen deelbare link.
   Ook een mail die niet te lezen is wordt bewaard. ✕ koppelt los, het bestand blijft staan.
   Taak verwijderen laat de mail ook staan (bewust: nooit data wissen).
+
+V50 (4 dec 2026) — Team compact + PWN-tegels
+- Team: één invoerregel (❓ Vraag / 💡 Idee / 📝 Notitie / 📅 Moment), Enter = erin. Regels klappen
+  open, alles bewaart vanzelf. Geen privacyvinkjes of bevestigingen meer; weghalen kan ongedaan.
+  De 6 basisvragen staan er één keer vanzelf in als vraag (antwoord later invullen).
+  Database: TEAM-COMPACT-MIGRATIE.sql (soorten vraag/idee erbij, al uitgevoerd).
+- PWN: uitlegblok weg, bakken als tegels naast elkaar (max 5 per bak, "+N meer").
+- Inplannen: onder de datum staat wat er die dag al is (taken, vaste taken, teammomenten, agenda),
+  een botsing met de begintijd, en bij 3+ twee rustigere werkdagen om op te tikken.

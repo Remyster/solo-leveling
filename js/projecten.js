@@ -173,7 +173,7 @@ async function verzetVast(id, wat, knop){
 async function vinkAf(id, knop){
   const t = takenOpId[id];
   if(!t) return;
-  const kaart = knop.closest('.card');
+  const kaart = knop.closest('.bak-taak, .card');
   try{
     if(isVasteTaak(t)){
       if(await vasteTaakGedaan(t)) { kaart.classList.add('weg'); setTimeout(loadProjecten, 260); }
@@ -236,22 +236,153 @@ async function loadProjecten(){
     {key:'subtaken', titel:'🧩 Rest', uitleg:'Niet urgent, niet belangrijk: tussendoor, als je tijd over hebt.', items:open.filter(t=>t.taaktype==='subtaak' && t.prioriteit!=='delegeren' && !subtaakGepland(t) && t.status!=='wacht_op'), standaard:true},
     {key:'wacht_op', titel:'⏳ Wacht op iemand', uitleg:statusUitleg.wacht_op, items:open.filter(t=>t.status==='wacht_op'), standaard:false}
   ];
-  host.insertAdjacentHTML('beforeend', secties.map(s=>`
-    <details class="statuscol prio-${s.key}" data-sectie="${s.key}" ${takenSectieOpen(s.key, s.standaard) ? 'open' : ''}>
-      <summary><span>${escapeHtml(s.titel)}<span class="uitleg">${escapeHtml(s.uitleg)}</span></span><span class="telling">${s.items.length}</span></summary>
-      <div class="inhoud">${s.items.length ? sectieInhoud(s) : '<div class="empty-state">Niets hier.</div>'}</div>
-    </details>`).join(''));
-  host.querySelectorAll('details.statuscol').forEach(d=>{
-    d.addEventListener('toggle', ()=>onthoudTakenSectie(d.dataset.sectie, d.open));
-  });
+  host.insertAdjacentHTML('beforeend', `<div class="bakken">${secties.map(bakHtml).join('')}</div>`);
+  host.querySelectorAll('[data-bak-meer]').forEach(b=>b.addEventListener('click', ()=>{
+    onthoudTakenSectie('bak_'+b.dataset.bakMeer, !takenSectieOpen('bak_'+b.dataset.bakMeer));
+    loadProjecten();
+  }));
 }
 
-// Gepland: eerst wat al een datum heeft, daaronder "Plannen" = belangrijk maar nog zonder moment.
-function sectieInhoud(s){
-  if(s.key !== 'belangrijk') return s.items.map(taskCard).join('');
-  const metDatum = s.items.filter(t=>t.deadline || t.belangrijk_vanaf).sort((a,b)=>String(a.deadline||a.belangrijk_vanaf).localeCompare(String(b.deadline||b.belangrijk_vanaf))), zonder = s.items.filter(t=>!t.deadline && !t.belangrijk_vanaf);
-  return (metDatum.length ? metDatum.map(taskCard).join('') : '<div class="empty-state">Nog niets met een datum.</div>')
-    + (zonder.length ? `<div class="subsectie"><h4>🗓️ Plannen <small>nog zonder datum: geef het een moment</small><span class="telling">${zonder.length}</span></h4>${zonder.map(taskCard).join('')}</div>` : '');
+// Een bak = een vierkante tegel met korte regels. Lange bakken tonen er 5, de rest achter "+N meer".
+const BAK_MAX = 5;
+function bakHtml(s){
+  let rijen = s.items;
+  let plannenVanaf = -1;
+  if(s.key === 'belangrijk'){
+    const metDatum = s.items.filter(t=>t.deadline || t.belangrijk_vanaf).sort((a,b)=>String(a.deadline||a.belangrijk_vanaf).localeCompare(String(b.deadline||b.belangrijk_vanaf)));
+    const zonder = s.items.filter(t=>!t.deadline && !t.belangrijk_vanaf);
+    rijen = [...metDatum, ...zonder];
+    plannenVanaf = zonder.length ? metDatum.length : -1;
+  }
+  const alles = takenSectieOpen('bak_'+s.key);
+  const zichtbaar = alles ? rijen : rijen.slice(0, BAK_MAX);
+  const html = zichtbaar.map((t,i)=>(i===plannenVanaf ? '<div class="bak-sub">🗓️ nog geen datum</div>' : '') + bakTaak(t)).join('');
+  return `<section class="bak prio-${s.key}${rijen.length ? '' : ' leeg'}" data-sectie="${s.key}" title="${escapeHtml(s.uitleg)}">
+    <h3><span>${escapeHtml(s.titel)}</span><span class="telling">${rijen.length}</span></h3>
+    <div class="bak-lijst">${html || '<div class="bak-niets">leeg</div>'}</div>
+    ${rijen.length > BAK_MAX ? `<button type="button" class="bak-meer" data-bak-meer="${s.key}">${alles ? 'minder' : `+${rijen.length - BAK_MAX} meer`}</button>` : ''}
+  </section>`;
+}
+function datumKortRelatief(iso){
+  const vandaag = isoDatum(new Date()), morgen = plusDagen(1);
+  if(iso === vandaag) return 'vandaag';
+  if(iso === morgen) return 'morgen';
+  if(iso < vandaag) return 'te laat: ' + fmtKorteDatum(iso);
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL',{weekday:'short', day:'numeric', month:'short'});
+}
+function bakTaak(t){
+  const meta = [];
+  if(t.deadline) meta.push(`📅 ${datumKortRelatief(t.deadline)}${t.begin_tijd ? ' '+t.begin_tijd.slice(0,5) : ''}`);
+  else if(t.taaktype==='subtaak' && t.belangrijk_vanaf) meta.push(`⏰ ${datumKortRelatief(t.belangrijk_vanaf)}`);
+  if(isVasteTaak(t)) meta.push(`🔁 ${herhalingLabels[t.herhaling] || ''}`);
+  if(t.status==='wacht_op' && t.wie) meta.push(`⏳ ${t.wie}`);
+  if(Array.isArray(t.mails) && t.mails.length) meta.push('📧');
+  const laat = t.deadline && t.deadline < isoDatum(new Date());
+  return `<div class="bak-taak${laat ? ' laat' : ''}" onclick="openTaskSheet('${t.id}','${t.project}')">
+    <button class="vinkje" type="button" aria-label="Klaar" title="Klaar" onclick="event.stopPropagation(); vinkAf('${t.id}', this)"></button>
+    <div class="bt-tekst"><span class="bt-titel">${escapeHtml(t.titel)}</span>${meta.length ? `<span class="bt-meta">${escapeHtml(meta.join(' · '))}</span>` : ''}</div>
+    ${isVasteTaak(t) && vandaagOfEerder(t) ? `<button type="button" class="bt-verzet" aria-label="Verzetten of overslaan" title="Verzetten / overslaan" onclick="event.stopPropagation(); verzetKies('${t.id}', this)">⏩</button>` : ''}
+  </div>`;
+}
+async function verzetKies(id, knop){
+  const t = takenOpId[id];
+  if(!t) return;
+  const wat = await kiesVast(t.titel, 'Vandaag lukt niet?', [
+    {label:'+1 dag', sub:`Naar ${datumLang(plusDagen(1))}.`, waarde:'1'},
+    {label:'+2 dagen', sub:`Naar ${datumLang(plusDagen(2))}.`, waarde:'2'},
+    {label:'⏭ Overslaan', sub:`Deze keer niet, volgende keer ${datumLang(volgendeInRitme(t))}.`, waarde:'overslaan'}
+  ]);
+  if(wat) verzetVast(id, wat, knop);
+}
+
+// ---- Inplannen: laat zien wat er die dag al staat (v50) ----
+// Taken (ook vaste taken die die dag terugkomen), teammomenten en de agenda.
+let planBron = {taken:null, team:null, agenda:null, tijd:0, agendaFout:false};
+async function planBronLaden(){
+  if(planBron.taken && Date.now() - planBron.tijd < 60*1000) return planBron;
+  const [taken, team] = await Promise.all([
+    sb('work_tasks?status=neq.klaar&select=id,titel,deadline,begin_tijd,eind_tijd,herhaling,belangrijk_vanaf,taaktype,team_id').catch(()=>[]),
+    sb('work_team?datum=not.is.null&select=id,onderwerp,datum,status,soort').catch(()=>[])
+  ]);
+  planBron.taken = taken || []; planBron.team = team || []; planBron.tijd = Date.now();
+  if(!planBron.agenda){
+    try{
+      const res = await fetch(`${SB_URL}/functions/v1/werkhub-agenda?days=60`, {cache:'no-store', headers:{'apikey':SB_KEY,'Authorization':`Bearer ${getAccessToken()}`}});
+      const data = await res.json().catch(()=>({}));
+      if(res.ok && Array.isArray(data.items)){ planBron.agenda = data.items; planBron.agendaFout = false; }
+      else planBron.agendaFout = res.status !== 503;
+    }catch(e){ planBron.agendaFout = true; }
+  }
+  return planBron;
+}
+function valtOpDag(t, datum){
+  if(t.taaktype==='subtaak') return t.belangrijk_vanaf === datum;
+  if(!t.deadline) return false;
+  if(t.deadline === datum) return true;
+  if(!isVasteTaak(t) || t.deadline > datum) return false;
+  let d = t.deadline;
+  for(let i=0; i<800 && d < datum; i++) d = volgendeDeadline(d, t.herhaling);
+  return d === datum;
+}
+function planOpDag(bron, datum, eigenId){
+  const lokaal = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`; };
+  const uit = [];
+  for(const t of bron.taken){
+    if(t.id === eigenId || !valtOpDag(t, datum)) continue;
+    uit.push({tijd:t.begin_tijd ? t.begin_tijd.slice(0,5) : '', eind:t.eind_tijd ? t.eind_tijd.slice(0,5) : '', tekst:t.titel, icoon:t.team_id ? '🤝' : isVasteTaak(t) ? '🔁' : '✅'});
+  }
+  for(const i of bron.team){
+    if(i.datum === datum && !['afgerond','bevestigd','vervallen'].includes(i.status)) uit.push({tijd:'', eind:'', tekst:i.onderwerp, icoon:'🤝'});
+  }
+  for(const a of (bron.agenda || [])){
+    const dag = a.allDay ? String(a.start).slice(0,10) : lokaal(a.start);
+    if(dag !== datum) continue;
+    const hhmm = d => new Date(d).toLocaleTimeString('nl-NL',{hour:'2-digit', minute:'2-digit'});
+    uit.push({tijd:a.allDay ? '' : hhmm(a.start), eind:a.allDay ? '' : hhmm(a.end), tekst:a.title || 'afspraak', icoon:'📅'});
+  }
+  return uit.sort((a,b)=>(a.tijd||'99').localeCompare(b.tijd||'99'));
+}
+const minuten = hhmm => { const [h,m] = hhmm.split(':').map(Number); return h*60 + m; };
+async function planCheck(veldId, eigenId){
+  const doel = document.getElementById('planCheck');
+  const veld = document.getElementById(veldId);
+  if(!doel || !veld) return;
+  const datum = veld.value;
+  if(!datum){ doel.innerHTML = ''; return; }
+  if(!doel.innerHTML) doel.innerHTML = '<span class="pc-laden">even kijken wat er al staat…</span>';
+  const bron = await planBronLaden();
+  if(veld.value !== datum || !doel.isConnected) return;
+  const lijst = planOpDag(bron, datum, eigenId);
+  const dagNaam = datumLang(datum);
+  const begin = document.getElementById('fBeginTijd')?.value || '';
+  const eind = document.getElementById('fEindTijd')?.value || '';
+  let botst = null;
+  if(begin){
+    const b = minuten(begin), e = eind ? minuten(eind) : b + 60;
+    botst = lijst.find(x=>x.tijd && minuten(x.tijd) < e && (x.eind ? minuten(x.eind) : minuten(x.tijd) + 60) > b);
+  }
+  let html = lijst.length
+    ? `<b>Op ${escapeHtml(dagNaam)} heb je al ${lijst.length}:</b><ul>${lijst.slice(0,7).map(x=>`<li>${x.icoon} ${x.tijd ? `<span class="pc-tijd">${escapeHtml(x.tijd)}</span> ` : ''}${escapeHtml(x.tekst)}</li>`).join('')}${lijst.length > 7 ? `<li>…en nog ${lijst.length-7}</li>` : ''}</ul>`
+    : `<b>✓ Nog niets op ${escapeHtml(dagNaam)}.</b> Ruimte zat.`;
+  if(botst) html += `<p class="pc-botst">⚠️ Botst met ${escapeHtml(botst.tijd)} ${escapeHtml(botst.tekst)}</p>`;
+  if(lijst.length >= 3){
+    // Twee rustigere werkdagen in de komende twee weken.
+    const kandidaten = [];
+    for(let n=0; n<=14; n++){
+      const d = plusDagen(n), wd = new Date(`${d}T12:00:00`).getDay();
+      if(wd === 0 || wd === 6 || d === datum) continue;
+      kandidaten.push({d, n:planOpDag(bron, d, eigenId).length});
+    }
+    const rustig = kandidaten.filter(k=>k.n < lijst.length).sort((a,b)=>a.n-b.n || a.d.localeCompare(b.d)).slice(0,2).sort((a,b)=>a.d.localeCompare(b.d));
+    if(rustig.length) html += `<div class="pc-rustig">Best vol. Rustiger: ${rustig.map(k=>`<button type="button" data-pc-dag="${k.d}">${escapeHtml(datumLang(k.d))} <small>(${k.n})</small></button>`).join('')}</div>`;
+  }
+  if(planBron.agendaFout) html += '<p class="pc-laden">Agenda kon niet geladen worden; alleen WerkHub-taken geteld.</p>';
+  doel.innerHTML = html;
+  doel.querySelectorAll('[data-pc-dag]').forEach(b=>b.addEventListener('click', ()=>{
+    veld.value = b.dataset.pcDag;
+    veld.dispatchEvent(new Event('input', {bubbles:true}));
+    veld.dispatchEvent(new Event('change', {bubbles:true}));
+  }));
 }
 
 function fmtTaakDatumTijd(t){
@@ -260,28 +391,6 @@ function fmtTaakDatumTijd(t){
   if(t.begin_tijd && t.eind_tijd) return `${datum} ${t.begin_tijd.slice(0,5)}–${t.eind_tijd.slice(0,5)}`;
   if(t.begin_tijd) return `${datum} ${t.begin_tijd.slice(0,5)}`;
   return datum;
-}
-
-function taskCard(t){
-  return `
-    <div class="card taakkaart" onclick="openTaskSheet('${t.id}','${t.project}')">
-      ${t.status!=='klaar' ? `<button class="vinkje" type="button" aria-label="Klaar" title="Klaar" onclick="event.stopPropagation(); vinkAf('${t.id}', this)"></button>` : ''}
-      <div class="titel">${escapeHtml(t.titel)}</div>
-      <div class="meta">
-        ${t.status==='wacht_op' || t.status==='klaar' ? `<span class="badge ${t.status}">${statusLabels[t.status]}</span>` : ''}
-        ${t.taaktype==='subtaak' ? `<span class="badge subtaak">${t.prioriteit==='delegeren' ? '🔥 Doen' : 'Subtaak'}</span>` : ''}
-        ${t.taaktype==='subtaak' && t.belangrijk_vanaf ? `<span>${subtaakNuBelangrijk(t) ? '⏰ belangrijk sinds' : '⏰ belangrijk vanaf'} ${fmtKorteDatum(t.belangrijk_vanaf)}</span>` : ''}
-        ${isVasteTaak(t) ? `<span class="badge herhaling">🔁 ${herhalingLabels[t.herhaling]||escapeHtml(t.herhaling)}</span>` : ''}
-        ${t.deadline ? `<span>📅 ${fmtTaakDatumTijd(t)}${t.ritme_datum && t.ritme_datum !== t.deadline ? ` <small>(verzet, ritme ${escapeHtml(fmtKorteDatum(t.ritme_datum))})</small>` : ''}</span>` : ''}
-        ${t.wie ? `<span>👤 ${escapeHtml(t.wie)}</span>` : ''}
-        ${t.waar ? `<span>📍 ${escapeHtml(t.waar)}</span>` : ''}
-      </div>
-      ${isVasteTaak(t) && t.status!=='klaar' && vandaagOfEerder(t) ? `<div class="vast-acties" onclick="event.stopPropagation()">
-        <button type="button" onclick="verzetVast('${t.id}','1',this)">+1 dag</button>
-        <button type="button" onclick="verzetVast('${t.id}','2',this)">+2 dagen</button>
-        <button type="button" onclick="verzetVast('${t.id}','overslaan',this)">⏭ Overslaan</button>
-      </div>` : ''}
-    </div>`;
 }
 
 async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype = 'taak', metMail = false){
@@ -294,7 +403,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
   openSheet(`
     <button class="closex" onclick="closeSheet()">✕</button>
     <h2>${id ? 'Taak bewerken' : t.taaktype==='subtaak' ? 'Nieuwe subtaak' : 'Nieuwe taak'} — ${isTeam ? 'Team / Pret' : '🔧 PWN'}</h2>
-    ${isTeam ? '<p class="team-warning">Interne teamactie. Alleen neutrale informatie; geen medische details of privégegevens. Geen AI, bijlagen of Google-export voor deze taak.</p>' : ''}
 
     ${(!isTeam && !id && prefillTekst) ? `<div class="aihelp" id="aiHelpBox">
       💡 AI kan proberen Waar/Wie/Deadline uit deze tekst te halen.
@@ -305,8 +413,10 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     <div class="field"><label>📍 Waar (locatie/URL)</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
     <div class="field"><label>👤 Wie (contactpersoon)</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
     ${t.taaktype==='subtaak' ? `<div class="field"><label>⏰ Wordt belangrijk op (optioneel)</label><input type="date" id="fBelangrijkVanaf" value="${t.belangrijk_vanaf||''}"></div>
+    <div id="planCheck" class="plancheck" aria-live="polite"></div>
     <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum gaat de subtaak meteen naar 📌 Gepland, op die datum. Geen tijd en geen herinnering.</p>` : `
     <div class="field"><label>📅 Deadline</label><input type="date" id="fDeadline" value="${t.deadline||''}">${snelDatumKnoppen('fDeadline')}</div>
+    <div id="planCheck" class="plancheck" aria-live="polite"></div>
     <div class="field"><label>⏰ Begintijd</label><input type="time" id="fBeginTijd" value="${(t.begin_tijd||'').slice(0,5)}">${snelTijdKnoppen('fBeginTijd')}</div>
     <div class="field"><label>⏰ Eindtijd (optioneel)</label><input type="time" id="fEindTijd" value="${(t.eind_tijd||'').slice(0,5)}"></div>`}
     <div id="calLinkWrap"></div>
@@ -339,7 +449,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
       <div id="fMailLijst"></div>
     </div>` : ''}
     <div class="field"><label>Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
-    ${isTeam ? '<label class="team-warning" style="display:block"><input type="checkbox" id="teamTaskPrivacy"> Gecontroleerd: neutrale teamactie, geen gevoelige details of onnodige persoonsgegevens.</label>' : ''}
 
     <div class="sheet-actions">
       ${id ? `<button class="btn danger" onclick="deleteTask('${id}',${isTeam})">Verwijder</button>` : ''}
@@ -408,7 +517,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     Object.entries({fTitel:120,fWaar:200,fWie:120,fNotitie:2000}).forEach(([field,max])=>{
       const input=document.getElementById(field);
       input.maxLength=max;
-      input.addEventListener('input',()=>{document.getElementById('teamTaskPrivacy').checked=false;});
     });
   }
 
@@ -442,6 +550,12 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     document.getElementById(elId)?.addEventListener('input', renderCalLink);
   });
   renderCalLink();
+  // Inplannen: laat zien wat er die dag al staat.
+  const planVeld = document.getElementById('fDeadline') ? 'fDeadline' : 'fBelangrijkVanaf';
+  let planTimer = null;
+  const planNu = ()=>{ clearTimeout(planTimer); planTimer = setTimeout(()=>planCheck(planVeld, id).catch(e=>console.error('planCheck', e)), 150); };
+  ['fDeadline','fBelangrijkVanaf','fBeginTijd','fEindTijd'].forEach(elId=>document.getElementById(elId)?.addEventListener('input', planNu));
+  if(document.getElementById(planVeld)?.value) planNu();
 
   const dezeKeerBtn = document.getElementById('btnDezeKeerGedaan');
   if(dezeKeerBtn) dezeKeerBtn.addEventListener('click', async ()=>{
@@ -482,7 +596,6 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     if(!isTeam && belangrijkVanafEl && (belangrijkVanafEl.value || t.belangrijk_vanaf)) payload.belangrijk_vanaf = belangrijkVanafEl.value || null;
     if(isTeam){
       try{
-        if(!document.getElementById('teamTaskPrivacy').checked) throw new Error('Bevestig eerst de privacycontrole van deze teamactie');
         validateTeamTask(payload);
         payload.team_id = linkedTeamId;
       }catch(error){
@@ -553,7 +666,6 @@ function pickStatus(s){
   if(help) help.textContent = statusUitleg[s] || '';
 }
 async function deleteTask(id, linked=false){
-  if(linked && !confirm('Deze teamactie verwijderen?')) return;
   try{
     const rows=await sb(`work_tasks?id=eq.${id}`, {method:'DELETE'});
     if(linked && (!Array.isArray(rows) || rows.length!==1)) throw new Error('Geen teamactie verwijderd; controleer toegang en laad opnieuw');
