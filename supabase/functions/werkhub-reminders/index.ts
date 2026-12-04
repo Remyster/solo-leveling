@@ -479,6 +479,9 @@ async function handleTelegram(request) {
           body: JSON.stringify(doel === "prive"
             ? { chat_id_prive: chatId, linked_prive_at: nu, link_code_prive: null, updated_at: nu }
             : { chat_id: chatId, linked_at: nu, link_code: null, updated_at: nu }) });
+        // Koppelen = de bijbehorende meldingen aan. Niet afhankelijk van een open scherm in de app.
+        await database(`work_reminder_settings?user_id=eq.${ownerId}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify(doel === "prive" ? { daily_telegram: true } : { task_telegram: true }) });
         await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId,
           text: doel === "prive"
             ? "✅ Gekoppeld als je privé-telefoon.\n\nHier komt elke avond om 20:00 je overzicht voor morgen.\n\nStuur je mij een bericht, dan zet ik het in je Dump."

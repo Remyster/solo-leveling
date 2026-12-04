@@ -1,5 +1,5 @@
 // WerkHub: offline-shell en pushmeldingen, geen API-caching.
-const CACHE = 'werkhub-v46';
+const CACHE = 'werkhub-v47';
 const ASSETS = [
   './',
   './index.html',

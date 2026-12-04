@@ -141,12 +141,15 @@ async function openReminderSettings(){
     }));
   }
   async function wachtOpKoppeling(doel){
+    // Eigen begintoestand per telefoon: een koppeling van de andere telefoon (die tgLaatst
+    // bijwerkt) mag deze wachtlus niet blind maken.
+    const wasAl = isGekoppeld(tgLaatst, doel);
     for(let i=0; i<300 && tgStatus.isConnected; i++){
       await new Promise(r=>setTimeout(r, 3000));
       if(!tgStatus.isConnected) return;
       try{
         const data = await reminderApi('status');
-        if(isGekoppeld(data.telegram, doel) && !(doel==='werk' ? tgLaatst?.linked : tgLaatst?.linkedPrive)){
+        if(isGekoppeld(data.telegram, doel) && !wasAl){
           toonTelegram(data.telegram);
           if(doel === 'werk') tgTask.checked = true; else tgDaily.checked = true;
           await reminderApi('settings', {daily_email:daily.checked, task_email:email.checked, task_push:push.checked,
