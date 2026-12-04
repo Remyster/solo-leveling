@@ -43,8 +43,8 @@
   .today-action{margin-left:auto; background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.35); border-radius:999px; padding:6px 10px; font-size:12px; font-weight:700;}
   .hours-warning{background:var(--yellow-bg); color:#65450e; border:1px solid #e8c77f; border-radius:12px; padding:10px 12px; margin:-6px 0 14px; font-size:13px; display:flex; align-items:center; gap:8px;}
   .hours-warning button{margin-left:auto; border:0; border-radius:999px; background:var(--yellow); color:#fff; padding:7px 10px; font-weight:700;}
-  .pwn-actions{display:flex; gap:8px; margin:0 0 14px;}
-  .pwn-actions .btn{min-height:44px;}
+  .pwn-actions{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px;}
+  .pwn-actions .btn{min-height:44px; flex:1 1 auto; white-space:nowrap;}
 
   .dumpbtns{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;}
   .dumpbtns button{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 8px; color:var(--text); font-size:14px; font-weight:600; display:flex; flex-direction:column; align-items:center; gap:6px; box-shadow:var(--shadow);}

@@ -216,7 +216,7 @@ async function loadProjecten(){
   const day = new URL(location.href).searchParams.get('datum');
   const filteredDay = /^\d{4}-\d{2}-\d{2}$/.test(day || '') ? day : null;
   const tasks = sortTakenOpDeadlineEnTijd(filteredDay ? tasksRaw.filter(t=>t.deadline===filteredDay) : tasksRaw);
-  host.innerHTML = `<div class="pwn-actions"><button class="btn primary" onclick="openTaskSheet(null,'pwn')">+ Nieuwe taak</button><button class="btn ghost" onclick="openTaskSheet(null,'pwn','',null,null,'subtaak')">+ Subtaak</button></div>`;
+  host.innerHTML = `<div class="pwn-actions"><button class="btn primary" onclick="openTaskSheet(null,'pwn')">+ Nieuwe taak</button><button class="btn ghost" onclick="openTaskSheet(null,'pwn','',null,null,'subtaak')">+ Subtaak</button><button class="btn ghost" onclick="openTaskSheet(null,'pwn','',null,null,'taak',true)">📧 Taak uit mail</button></div>`;
   if(filteredDay){
     host.innerHTML += `<div class="card">Taken op ${escapeHtml(filteredDay)} <button class="btn ghost" id="clearTaskDay">Alle taken tonen</button></div>`;
     document.getElementById('clearTaskDay').addEventListener('click', ()=>{
@@ -284,7 +284,7 @@ function taskCard(t){
     </div>`;
 }
 
-async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype = 'taak'){
+async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype = 'taak', metMail = false){
   let t = {titel:prefillTekst||'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', project, taaktype};
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
@@ -332,6 +332,10 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
     ${!isTeam ? `<div class="field"><label>📎 Bijlage (foto/document)</label>
       <input type="file" id="fBijlage" accept="image/*,.pdf">
       ${t.bijlage_url ? `<div style="margin-top:6px"><a href="${t.bijlage_url}" target="_blank" style="color:var(--teal); font-size:13px">huidige bijlage bekijken</a></div>` : ''}
+    </div>
+    <div class="field"><label for="fMail">📧 Mail toevoegen (.msg of .eml)</label>
+      <input type="file" id="fMail" accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook">
+      <div class="statushelp" id="fMailInfo">Sla de mail op uit Outlook en kies hem hier. Onderwerp, afzender en tekst komen in deze taak; het mailbestand zelf wordt nergens geüpload.</div>
     </div>` : ''}
     <div class="field"><label>Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
     ${isTeam ? '<label class="team-warning" style="display:block"><input type="checkbox" id="teamTaskPrivacy"> Gecontroleerd: neutrale teamactie, geen gevoelige details of onnodige persoonsgegevens.</label>' : ''}
@@ -345,6 +349,30 @@ async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype
   window._taskStatus = t.status;
   window._taskPrio = isTeam ? null : t.taaktype==='subtaak' ? (t.prioriteit==='delegeren' ? 'delegeren' : 'rest') : (t.prioriteit || null);
   window._taskBijlageUrl = t.bijlage_url || '';
+  const mailInput = document.getElementById('fMail');
+  if(mailInput){
+    mailInput.addEventListener('change', async ()=>{
+      const file = mailInput.files[0];
+      const info = document.getElementById('fMailInfo');
+      if(!file) return;
+      try{
+        const m = await leesMail(file);
+        const titel = document.getElementById('fTitel');
+        if(!titel.value.trim() && m.onderwerp) titel.value = m.onderwerp.slice(0,120);
+        const wie = document.getElementById('fWie');
+        if(wie && !wie.value.trim() && m.van) wie.value = m.van.slice(0,120);
+        const notitie = document.getElementById('fNotitie');
+        notitie.value = [notitie.value.trim(), mailNotitieBlok(m)].filter(Boolean).join('\n\n');
+        info.textContent = `✅ Mail "${(m.onderwerp||'zonder onderwerp').slice(0,60)}" toegevoegd. Kies hieronder de datum waarop je ermee aan de slag gaat.`;
+        const dl = document.getElementById('fDeadline') || document.getElementById('fBelangrijkVanaf');
+        if(dl){ dl.scrollIntoView({behavior:'smooth', block:'center'}); dl.focus(); }
+      }catch(error){
+        console.error('WerkHub mail', error);
+        info.textContent = '⚠️ Mail lezen mislukt: ' + error.message + '. Probeer de mail als .eml op te slaan, of plak de tekst in de notitie.';
+      }finally{ mailInput.value = ''; }
+    });
+    if(metMail) setTimeout(()=>mailInput.click(), 50);
+  }
   const teamTaskError=document.getElementById('teamTaskError');
   if(isTeam){
     Object.entries({fTitel:120,fWaar:200,fWie:120,fNotitie:2000}).forEach(([field,max])=>{

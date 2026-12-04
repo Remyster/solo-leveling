@@ -121,3 +121,12 @@ V45 — TWEE TELEFOONS IN TELEGRAM
 - Koppelen per telefoon in ⚙️ → 🔔 Meldingen: knop "Koppelen", dan de link openen of de code van 6 tekens naar de bot sturen (1 uur geldig).
 - Is maar één telefoon gekoppeld, dan gaat alles daarheen.
 - Kolommen: work_telegram.chat_id_prive, link_code_prive(_at), linked_prive_at. Edge function werkhub-reminders v23.
+
+V48 — TAAK UIT EEN MAIL
+- PWN → "📧 Taak uit mail", of in een taak het veld "📧 Mail toevoegen".
+- Outlook klassiek: sleep de mail naar het bureaublad of Bestand → Opslaan als → .msg.
+  Nieuw Outlook / webmail: ... → Downloaden → .eml.
+- Onderwerp wordt de titel (als die leeg is), afzender gaat bij Wie, en afzender + datum +
+  tekst (max 3000 tekens) komen in de notitie. Daarna zelf de datum kiezen.
+- Het mailbestand wordt NIET geüpload (de bijlagenmap is openbaar); alleen de tekst gaat
+  in de taak, en die staat achter de login. Bijlagen in de mail worden overgeslagen.
