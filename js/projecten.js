@@ -74,9 +74,9 @@ function fmtKorteDatum(iso){
   return new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL',{day:'numeric',month:'short'});
 }
 function prioVan(t){
-  if(t.prioriteit === 'urgent' || t.prioriteit === 'belangrijk') return t.prioriteit;
-  const grens = new Date(); grens.setDate(grens.getDate()+2);
-  return t.deadline && t.deadline <= isoDatum(grens) ? 'urgent' : 'belangrijk';
+  // v52: alleen wat je zelf bij Doen zet staat bij Doen. Een geplande taak schuift niet meer
+  // vanzelf naar Doen als zijn datum dichtbij komt (Remy: "bij Doen moet niet alles van Gepland komen").
+  return t.prioriteit === 'urgent' ? 'urgent' : 'belangrijk';
 }
 let takenOpId = {};
 
