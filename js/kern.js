@@ -51,12 +51,61 @@ function aiTekst(data){
 // ============ AUTH ============
 // Alleen ingelogde gebruikers (Supabase Auth) mogen data lezen/schrijven — zie RLS-policies.
 // Sessie (access/refresh token) staat lokaal op dit toestel, niet in de broncode.
-function getAuthSession(){
-  try{ return JSON.parse(localStorage.getItem('werkhub_auth') || 'null'); }catch(e){ return null; }
+// Eén login voor WerkHub, AI Hub en iPad Werkplek (8 dec 2026). Alle drie draaien op
+// remyster.github.io en loggen in op hetzelfde account; de AI Hub bewaart zijn login als
+// hub_sessie_v1.B. Lezen pakt de nieuwste van de twee, schrijven gaat naar allebei.
+// Nodig omdat Supabase refresh-tokens roteert: een oud token verversen faalt zodra een
+// andere app al ververst heeft.
+const HUB_SESSIE_KEY = 'hub_sessie_v1';
+function jwtGebruiker(token){
+  try{ const p = JSON.parse(atob(String(token).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))); return p && p.sub ? { id:p.sub, email:p.email || '' } : null; }catch(e){ return null; }
 }
-function setAuthSession(session){
-  if(session) localStorage.setItem('werkhub_auth', JSON.stringify(session));
-  else localStorage.removeItem('werkhub_auth');
+function hubSessieLees(){
+  try{
+    const b = (JSON.parse(localStorage.getItem(HUB_SESSIE_KEY) || '{}') || {}).B;
+    if(!b || typeof b.access_token !== 'string' || typeof b.refresh_token !== 'string') return null;
+    const vervalt = Math.floor(((b.verloopt || 0) + 60*1000) / 1000);
+    return { access_token:b.access_token, refresh_token:b.refresh_token, token_type:'bearer', expires_at:vervalt,
+      expires_in:Math.max(0, vervalt - Math.floor(Date.now()/1000)), user: b.user || jwtGebruiker(b.access_token) };
+  }catch(e){ return null; }
+}
+function getAuthSession(){
+  let eigen = null;
+  try{ eigen = JSON.parse(localStorage.getItem('werkhub_auth') || 'null'); }catch(e){ eigen = null; }
+  const hub = hubSessieLees();
+  if(hub && hub.expires_at * 1000 > Date.now() + 30*1000 && (!eigen || ((hub.expires_at || 0) > (eigen.expires_at || 0) && hub.refresh_token !== eigen.refresh_token))){
+    const eigenId = eigen && (eigen.user?.id || jwtGebruiker(eigen.access_token)?.id);
+    if(!eigenId || !hub.user || hub.user.id === eigenId){
+      try{ localStorage.setItem('werkhub_auth', JSON.stringify(hub)); }catch(e){}
+      return hub;
+    }
+  }
+  return eigen;
+}
+function setAuthSession(session, overal){
+  if(session){
+    localStorage.setItem('werkhub_auth', JSON.stringify(session));
+    // Doorgeven aan de AI Hub (alleen als het hetzelfde account is).
+    try{
+      const alles = JSON.parse(localStorage.getItem(HUB_SESSIE_KEY) || '{}') || {};
+      const user = session.user?.id ? { id:session.user.id, email:session.user.email || '' } : jwtGebruiker(session.access_token);
+      const huidigId = alles.B && (alles.B.user?.id || jwtGebruiker(alles.B.access_token)?.id);
+      if(!huidigId || !user || huidigId === user.id){
+        const vervalt = session.expires_at ? session.expires_at * 1000 : Date.now() + (session.expires_in || 3600) * 1000;
+        alles.B = { access_token:session.access_token, refresh_token:session.refresh_token, verloopt:vervalt - 60*1000, user };
+        localStorage.setItem(HUB_SESSIE_KEY, JSON.stringify(alles));
+      }
+    }catch(e){}
+  } else {
+    localStorage.removeItem('werkhub_auth');
+    // Bij echt uitloggen gaat de AI Hub mee, anders zou hij je meteen weer inloggen.
+    if(overal){
+      try{
+        const alles = JSON.parse(localStorage.getItem(HUB_SESSIE_KEY) || '{}') || {};
+        delete alles.B; localStorage.setItem(HUB_SESSIE_KEY, JSON.stringify(alles));
+      }catch(e){}
+    }
+  }
 }
 function getAccessToken(){
   const s = getAuthSession();
@@ -95,14 +144,20 @@ async function authRefresh(){
     headers:{ 'apikey': SB_KEY, 'Content-Type':'application/json' },
     body: JSON.stringify({ refresh_token: s.refresh_token })
   });
-  if(!res.ok){ setAuthSession(null); return null; }
+  if(!res.ok){
+    // Heeft de AI Hub of de Werkplek net ververst? Dan is die login nog goed.
+    const nu = getAuthSession();
+    if(nu && nu.refresh_token !== s.refresh_token && nu.expires_at * 1000 > Date.now()) return nu;
+    setAuthSession(null);
+    return null;
+  }
   const data = await res.json();
   setAuthSession(data);
   return data;
 }
 
 function authLogout(){
-  setAuthSession(null);
+  setAuthSession(null, true);
   location.reload();
 }
 
@@ -131,7 +186,13 @@ async function sb(path, opts={}){
       ...(opts.headers||{})
     }
   });
-  if(res.status === 401){ authLogout(); throw new Error('Sessie verlopen, opnieuw inloggen'); }
+  if(res.status === 401){
+    // Eerst verversen en één keer opnieuw proberen; pas dan dit apparaat uitloggen
+    // (alleen WerkHub, niet de AI Hub: die kan nog een geldige login hebben).
+    if(!opts._opnieuw && await authRefresh()) return sb(path, { ...opts, _opnieuw:true });
+    setAuthSession(null); location.reload();
+    throw new Error('Sessie verlopen, opnieuw inloggen');
+  }
   if(!res.ok){
     const bodyText = await res.text();
     console.error('sb error', path, bodyText);
