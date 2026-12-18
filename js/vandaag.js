@@ -43,18 +43,11 @@ async function loadAgenda(force=false){
 
 async function loadVandaag(){
   loadAgenda();
-  const [wkStart, wkEind] = weekBereik();
-  const [tasks, dumps, uren] = await Promise.all([
+  const [tasks, dumps] = await Promise.all([
     sb('work_tasks?status=neq.klaar&order=deadline.asc.nullslast'),
-    sb('work_items?gesorteerd=eq.false&categorie=neq.kopen&select=tekst,urgent&order=created_at.desc'),
-    sb(`work_load?select=code,uren,datum&datum=gte.${isoDatum(wkStart)}&datum=lte.${isoDatum(wkEind)}`)
+    sb('work_items?gesorteerd=eq.false&categorie=neq.kopen&select=tekst,urgent&order=created_at.desc')
   ]);
 
-  const totaalUren = uren.reduce((s,r)=>s + Number(r.uren||0), 0);
-  const perCode = urenPerCode(uren).slice(0,3).map(([c,u])=>`${c} ${fmtUren(u)}`).join(' · ');
-  document.getElementById('wUren').innerHTML = totaalUren
-    ? `${fmtUren(totaalUren)} u${perCode ? ` <span style="color:#cfe3f5">— ${escapeHtml(perCode)}</span>` : ''}`
-    : '<span class="empty">nog niks geboekt</span>';
   const volgende = volgendeTaakVoorVandaag(tasks);
   document.getElementById('wDeadline').innerHTML = volgende
     ? `${escapeHtml(volgende.titel)} — ${fmtTaakDatumTijd(volgende)}`
@@ -73,7 +66,6 @@ async function loadVandaag(){
   document.getElementById('wUrgent').innerHTML = dumps.length
     ? `${dumps.length} · ${escapeHtml(dumps[0].tekst||'(foto)')}` : '<span class="empty">alles verwerkt</span>';
 
-  document.getElementById('urenReminder').classList.toggle('hidden', !urenHerinneringNodig(uren));
   renderNuDoen(tasks);
 }
 
@@ -157,11 +149,4 @@ function volgendeTaakVoorVandaag(tasks, now = new Date()){
   if(komende.length) return komende[0];
   if(vandaagTaken.length) return vandaagTaken[0];
   return sortTakenOpDeadlineEnTijd(tasks.filter(t=>t.status!=='klaar' && t.deadline && t.taaktype!=='subtaak'))[0] || null;
-}
-
-function urenHerinneringNodig(uren, now = new Date()){
-  const werkdag = now.getDay()>=1 && now.getDay()<=5;
-  if(!werkdag || now.getHours()<15) return false;
-  const vandaag = isoDatum(now);
-  return uren.filter(r=>r.datum===vandaag).reduce((sum,row)=>sum+Number(row.uren||0),0)===0;
 }

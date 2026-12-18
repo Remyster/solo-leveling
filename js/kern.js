@@ -234,7 +234,7 @@ function toast(msg){
 }
 
 // ============ TABS ============
-const tabs = ['vandaag','dump','docs','projecten','team','uren','ritten'];
+const tabs = ['vandaag','dump','docs','projecten','team','ritten'];
 document.querySelectorAll('nav.tabs button').forEach(btn=>{
   btn.addEventListener('click', ()=>switchTab(btn.dataset.tab));
 });
@@ -245,11 +245,10 @@ function switchTab(name){
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
   document.getElementById('fabDump').classList.toggle('hidden', name!=='dump');
   if(name==='vandaag') loadVandaag();
-  if(name==='dump'){ loadDump(); loadDumpSubtaken(); }
-  if(name==='docs') loadDocs();
+  if(name==='dump') loadDump();
+  if(name==='docs'){ loadKopen(); loadDocs(); }
   if(name==='projecten') loadProjecten();
   if(name==='team') loadTeam();
-  if(name==='uren') loadUren();
   if(name==='ritten') loadRitten();
 }
 

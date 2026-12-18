@@ -1,7 +1,9 @@
 // ============ DUMP TAB ============
 // v31: de Dump sorteert zichzelf. Je gooit iets erin (tekst, spraak, link, foto), AI stelt
-// voor waar het hoort en jij tikt ✓. Taken en subtaken gaan naar PWN, kopen blijft hier in
-// de Kopen-lijst, een notitie wordt een schriftblad in de Werkplek (map "📥 Uit de Dump").
+// voor waar het hoort en jij tikt ✓. Taken en subtaken gaan naar PWN taken, kopen naar de
+// Kopen-lijst in het tabblad Kopen/Offertes, een notitie naar 📥 Dump notities in de Werkplek
+// (de knop naast 🔐 Kluis; technisch een schriftblad in de map "📥 Uit de Dump").
+// v54: de Dump is alleen nog dumpen. Kopen en Subtaken staan er niet meer onder.
 // Wat nog geen plek heeft blijft in "Nog te sorteren". Leeg = alles verwerkt.
 let dumpItems = [];
 // Oude lijstjes (AKF/DWAT, UF-RO, LAB) bestaan nog in de database maar zijn geen keuze meer:
@@ -12,7 +14,7 @@ const DUMP_BESTEMMINGEN = [
   ['belangrijk', '📌 Gepland (belangrijk)'],
   ['subtaak',    '🧩 Rest (tussendoor)'],
   ['kopen',      '🛒 Kopen'],
-  ['notitie',    '📝 Notitie → Werkmap'],
+  ['notitie',    '📝 Notitie → Dump notities'],
   ['inbox',      '📥 Later sorteren']
 ];
 const DUMP_WERKMAP_MAP = '📥 Uit de Dump';
@@ -189,7 +191,7 @@ function openDumpSheet(type, item = {}){
         herinnerVeld: document.getElementById('dumpHerinnerVal').value});
       closeSheet();
       toast(doel);
-      loadDump(); loadVandaag();
+      loadDump(); loadKopen(); loadVandaag();
       if(typeof loadProjecten==='function') loadProjecten();
     }catch(error){ toast('Opslaan mislukt: ' + error.message); }
     finally{ if(btn.isConnected) btn.disabled = false; }
@@ -224,7 +226,7 @@ async function dumpVerwerk({type, item, tekst, keuze, voorstel, titel, deadline,
     const rij = dumpWerkplekBlad(titel || dumpTitelUit(tekstOfFoto) || 'Notitie uit de dump', tekstOfFoto, item);
     await sb('werkplek_documents', {method:'POST', body:JSON.stringify([rij])});
     await markeer('notitie');
-    return `📝 In je Werkmap gezet (${DUMP_WERKMAP_MAP})`;
+    return '📝 Bij je Dump notities gezet (Werkplek, naast Kluis)';
   }
 
   // kopen of later sorteren: blijft in work_items, met eventuele herinnering
@@ -271,82 +273,38 @@ function dumpKaart(it, metSorteer){
     </div>`;
 }
 
+async function haalDumpItems(){
+  dumpItems = await sb('work_items?gesorteerd=eq.false&order=created_at.desc');
+  return dumpItems;
+}
+
 async function loadDump(){
   const list = document.getElementById('dumpList');
-  const kopenList = document.getElementById('dumpKopenList');
   list.innerHTML = '<div class="empty-state">Laden…</div>';
-  try{
-    dumpItems = await sb('work_items?gesorteerd=eq.false&order=created_at.desc');
-  }catch(error){
-    list.textContent = 'Dump laden mislukt: ' + error.message;
-    return;
-  }
+  try{ await haalDumpItems(); }
+  catch(error){ list.textContent = 'Dump laden mislukt: ' + error.message; return; }
   const teSorteren = dumpItems.filter(it=>(it.categorie||'inbox')!=='kopen');
-  const kopen = dumpItems.filter(it=>it.categorie==='kopen');
   document.getElementById('dumpTeSorterenTelling').textContent = teSorteren.length ? String(teSorteren.length) : '';
   list.innerHTML = teSorteren.length
     ? teSorteren.map(it=>dumpKaart(it, true)).join('')
     : '<div class="empty-state">Alles verwerkt. Lekker leeg 🙂</div>';
+}
+
+// Kopen staat sinds v54 bovenaan het tabblad Kopen/Offertes, buiten het pinslot van de documenten.
+async function loadKopen(){
+  const kopenList = document.getElementById('dumpKopenList');
+  if(!kopenList) return;
+  try{ await haalDumpItems(); }
+  catch(error){ kopenList.textContent = 'Kooplijst laden mislukt: ' + error.message; return; }
+  const kopen = dumpItems.filter(it=>it.categorie==='kopen');
   document.getElementById('dumpKopenTelling').textContent = String(kopen.length);
   kopenList.innerHTML = kopen.length
     ? kopen.map(it=>dumpKaart(it, false)).join('')
     : '<div class="empty-state">Niks te kopen.</div>';
 }
-// ---- Subtaken in de Dump: kleine klussen zonder datum (work_tasks.taaktype = 'subtaak') ----
-async function loadDumpSubtaken(){
-  const lijst = document.getElementById('dumpSubtakenList');
-  const telling = document.getElementById('dumpSubtakenTelling');
-  if(!lijst) return;
-  const sectie = document.getElementById('dumpSubtaken');
-  if(!sectie.dataset.init){ sectie.dataset.init = '1'; sectie.open = takenSectieOpen('dumpSubtaken'); }
-  let rows;
-  try{
-    rows = await sb('work_tasks?project=eq.pwn&taaktype=eq.subtaak&status=neq.klaar&order=created_at.desc');
-  }catch(error){
-    telling.textContent = '!';
-    lijst.innerHTML = /taaktype/i.test(error.message||'')
-      ? '<div class="empty-state">Subtaken zijn nog niet aangezet: voer TAKEN-SUBTAKEN-MIGRATIE.sql uit in Supabase.</div>'
-      : `<div class="empty-state">Subtaken laden mislukt: ${escapeHtml(error.message||'onbekende fout')}</div>`;
-    return;
-  }
-  telling.textContent = String(rows.length);
-  if(!rows.length){ lijst.innerHTML = '<div class="empty-state">Geen subtaken. Voeg er hierboven één toe.</div>'; return; }
-  lijst.innerHTML = rows.map(t=>`
-    <div class="card subtaak-kaart">
-      <div class="titel" onclick="openTaskSheet('${t.id}','pwn')">${escapeHtml(t.titel)}
-        ${t.belangrijk_vanaf ? `<div class="meta"><span>⏰ belangrijk vanaf ${fmtKorteDatum(t.belangrijk_vanaf)}</span></div>` : ''}
-        ${t.notitie ? `<div class="meta"><span>${escapeHtml(t.notitie.slice(0,80))}${t.notitie.length>80?'…':''}</span></div>` : ''}
-      </div>
-      <button class="klaarbtn" aria-label="Subtaak klaar" title="Klaar" onclick="subtaakKlaar('${t.id}')">✓</button>
-    </div>`).join('');
-}
-async function subtaakKlaar(id){
-  try{
-    await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify({status:'klaar', updated_at:new Date().toISOString()})});
-  }catch(error){ toast('Afvinken mislukt: '+(error.message||'onbekende fout')); return; }
-  toast('Subtaak klaar'); loadDumpSubtaken();
-  if(typeof loadVandaag==='function') loadVandaag();
-}
-document.getElementById('subtaakSnelForm').addEventListener('submit', async e=>{
-  e.preventDefault();
-  const input = document.getElementById('subtaakSnelTitel');
-  const titel = input.value.trim();
-  if(!titel) return;
-  const btn = document.getElementById('subtaakSnelBtn');
-  btn.disabled = true;
-  try{
-    await sb('work_tasks', {method:'POST', body: JSON.stringify({project:'pwn', titel, status:'backlog', taaktype:'subtaak', updated_at:new Date().toISOString()})});
-    input.value = '';
-    toast('Subtaak toegevoegd');
-    document.getElementById('dumpSubtaken').open = true;
-    loadDumpSubtaken();
-    if(typeof loadVandaag==='function') loadVandaag();
-  }catch(error){
-    const msg = (error && error.message) || '';
-    toast(/taaktype/i.test(msg) ? 'Kan subtaak niet opslaan: voer eerst TAKEN-SUBTAKEN-MIGRATIE.sql uit in Supabase.' : 'Opslaan mislukt: '+(msg||'onbekende fout'));
-  }finally{ btn.disabled = false; }
-});
-document.getElementById('dumpSubtaken').addEventListener('toggle', ()=>onthoudTakenSectie('dumpSubtaken', document.getElementById('dumpSubtaken').open));
+// Subtaken stonden tot v54 ook in de Dump; ze staan nu alleen nog onder 🧩 Rest in PWN taken.
+// loadDumpSubtaken blijft als lege functie bestaan, want projecten.js roept hem nog aan.
+function loadDumpSubtaken(){}
 
 function iconVoorType(t){ return {tekst:'📝',link:'🔗',foto:'📷',spraak:'🎙️'}[t]||'📝'; }
 function bewerkDump(id){
@@ -365,9 +323,9 @@ async function verwijderDump(id){
   toastActie('🗑 Verwijderd', 'Ongedaan', async ()=>{
     try{ await sb('work_items', {method:'POST', body: JSON.stringify([item])}); }
     catch(error){ toast('Terugzetten mislukt: '+error.message); }
-    loadDump();
+    loadDump(); loadKopen();
   });
-  loadDump();
+  loadDump(); loadKopen();
 }
 
 async function archiveerDump(id){
@@ -378,7 +336,7 @@ async function archiveerDump(id){
   // Archiveren wist niks: het item blijft in de database, alleen gesorteerd=true.
   toastActie(item?.categorie==='kopen' ? '✓ Gekocht' : 'Weg uit de Dump', 'Ongedaan', async ()=>{
     await sb(`work_items?id=eq.${id}`, {method:'PATCH', body: JSON.stringify({gesorteerd:false})});
-    loadDump();
+    loadDump(); loadKopen();
   });
-  loadDump();
+  loadDump(); loadKopen();
 }
