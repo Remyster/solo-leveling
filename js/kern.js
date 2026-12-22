@@ -16,9 +16,11 @@ const AI_PROXY = `${SB_URL}/functions/v1/ai-proxy`;
 async function aiMessages(body){
   let proxyFout = '';
   try{
+    // Met je eigen login (v55): de proxy laat alleen Remy erdoor, niet meer iedereen met de publieke sleutel.
+    if(!await requireAuth()) throw new Error('log opnieuw in');
     const res = await fetch(AI_PROXY, {
       method:'POST',
-      headers:{ 'content-type':'application/json', 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}` },
+      headers:{ 'content-type':'application/json', 'apikey': SB_KEY, 'Authorization': `Bearer ${getAccessToken()}` },
       body: JSON.stringify(body)
     });
     if(res.ok) return await res.json();
