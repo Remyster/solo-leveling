@@ -1,6 +1,8 @@
 -- WerkHub v61: Outlook-blokken gaan mee als je een taak verzet, verandert, afvinkt of weggooit.
 -- Volgorde: OUTLOOK-MIGRATIE.sql en AGENDA-MIGRATIE.sql (al gedaan) > dit bestand > werkhub-reminders > app > Google-script.
 -- Raakt geen taken aan. Mag twee keer uitgevoerd worden. Terugdraaien: BLOKWEG-TERUGDRAAIEN.sql.
+-- LET OP: de klok leest hierna ook work_outlook_blok en work_agenda_sync. Gooi die tabellen nooit weg zonder
+-- eerst de klok terug te zetten, anders stoppen ook de herinneringen.
 begin;
 
 -- Eén regel per blok dat in Outlook staat of moet komen, precies zoals het verstuurd is.
@@ -11,7 +13,7 @@ create table if not exists public.work_outlook_blok (
   task_id uuid not null,
   begin_op text not null, eind_op text not null, naam text not null, -- Nederlandse tijd, zoals in de mail
   moment timestamptz not null,
-  status text not null default 'zet' check (status in ('zet','staat','weg')), -- moet erin / verstuurd / moet weg
+  status text not null default 'zet' check (status in ('zet','staat','weg','verwijderd')), -- moet erin / verstuurd / moet weg / net weg
   bezig boolean not null default false,
   misschien boolean not null default false,        -- kan al verstuurd zijn, ook al kwam er geen antwoord
   onzeker boolean not null default false,          -- halverwege gestopt: niet gokken, Remy kijkt zelf
@@ -46,22 +48,35 @@ $function$;
 revoke all on function public.work_blok_gewenst() from public, anon, authenticated;
 grant execute on function public.work_blok_gewenst() to service_role;
 
+-- De serverfunctie van v60 vraagt hiermee zijn mails op. Vanaf nu krijgt hij niets meer, zodat er tussen dit
+-- bestand en de nieuwe serverfunctie geen blok dubbel verstuurd wordt. OUTLOOK-MIGRATIE.sql zet hem terug.
+create or replace function public.work_claim_outlook(p_user_id uuid, p_task_id uuid default null)
+returns setof public.work_reminder_jobs
+language plpgsql security definer set search_path to 'public', 'pg_temp'
+as $function$ begin return; end; $function$;
+revoke all on function public.work_claim_outlook(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.work_claim_outlook(uuid, uuid) to service_role;
+
 -- Overgang: wat al verstuurd is en nog moet komen. Einde en naam komen uit de taak zoals die nu is.
-insert into public.work_outlook_blok (user_id, task_id, begin_op, eind_op, naam, moment, status, misschien, sent_at)
+-- Misschien verstuurd (geen antwoord, of net bezig) gaat mee als onzeker: dan kijkt Remy zelf.
+insert into public.work_outlook_blok (user_id, task_id, begin_op, eind_op, naam, moment, status, misschien, onzeker, last_error, sent_at)
 select j.user_id, t.id, to_char(t.deadline + t.begin_tijd, 'YYYY-MM-DD HH24:MI'),
   to_char(case when t.eind_tijd > t.begin_tijd then t.deadline + t.eind_tijd else t.deadline + t.begin_tijd + interval '1 hour' end, 'YYYY-MM-DD HH24:MI'),
   case when t.team_id is not null or n.n = '' or lower(n.n) = 'bezet' then 'Bezet' else n.n end,
-  j.due_at, 'staat', true, j.sent_at
+  j.due_at, case when j.status = 'sent' then 'staat' else 'zet' end, true, j.status <> 'sent',
+  case when j.status <> 'sent' then 'outlook_onzeker' end, j.sent_at
 from public.work_reminder_jobs j
 join public.work_tasks t on t.id = j.task_id
 cross join lateral (select btrim(left(btrim(regexp_replace(coalesce(t.outlook_naam, ''), '[|\s]+', ' ', 'g')), 60)) as n) n
-where j.kind = 'outlook_blok' and j.status = 'sent' and j.due_at > now()
+where j.kind = 'outlook_blok' and j.due_at > now() and j.last_error is distinct from 'overgenomen_v61'
+  and (j.status in ('sent', 'sending') or j.last_error in ('outlook_onzeker', 'outlook_geen_antwoord'))
   and t.deadline is not null and t.begin_tijd is not null
   and (t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam' = j.due_at
   and not exists (select 1 from public.work_outlook_blok b where b.task_id = t.id and b.moment = j.due_at)
 on conflict do nothing;
 -- De oude wachtrij doet hierna niet meer mee.
 update public.work_reminder_jobs set status = 'cancelled' where kind = 'outlook_blok' and status in ('pending', 'sending');
+update public.work_reminder_jobs set last_error = 'overgenomen_v61' where kind = 'outlook_blok';
 
 -- Vergelijkt je taken met de blokken en geeft de ene mail terug die nu weg moet.
 -- p_task_id: net zelf opgeslagen, die mag meteen. Al het andere wacht 30 seconden, dan is Ongedaan op tijd.
@@ -79,7 +94,8 @@ begin
     and (r.status <> 'staat' or r.moment < now() - interval '1 day') and not (r.bezig and r.available_at > now());
 
   -- Een poging zonder antwoord kan toch gelukt zijn.
-  update public.work_outlook_blok r set bezig = false, misschien = true
+  update public.work_outlook_blok r set bezig = false, misschien = true,
+    available_at = case when r.attempts >= 5 then now() + interval '3 hours' else r.available_at end
   where r.user_id = p_user_id and r.bezig and r.available_at <= now();
 
   -- Hoort niet meer in Outlook. Nooit verstuurd: vergeten.
@@ -100,6 +116,15 @@ begin
   where r.user_id = p_user_id and r.status = 'weg' and r.attempts = 0 and not r.bezig
     and exists (select 1 from public.work_blok_gewenst() g
       where g.task_id = r.task_id and g.begin_op = r.begin_op and g.eind_op = r.eind_op and g.naam = r.naam);
+
+  -- Net weggehaald en toch weer nodig: pas na 5 minuten opnieuw sturen, met een nieuw nummer. Anders kan de
+  -- weghaalmail het nieuwe blok nog raken.
+  update public.work_outlook_blok r set id = gen_random_uuid(), status = 'zet', available_at = now()
+  where r.user_id = p_user_id and r.status = 'verwijderd' and r.available_at <= now() and r.moment > now()
+    and exists (select 1 from public.work_blok_gewenst() g
+      where g.task_id = r.task_id and g.begin_op = r.begin_op and g.eind_op = r.eind_op and g.naam = r.naam);
+  delete from public.work_outlook_blok r
+  where r.user_id = p_user_id and r.status = 'verwijderd' and r.available_at <= now();
 
   insert into public.work_outlook_blok (user_id, task_id, begin_op, eind_op, naam, moment)
   select p_user_id, g.task_id, g.begin_op, g.eind_op, g.naam, g.moment from public.work_blok_gewenst() g
@@ -130,14 +155,16 @@ language plpgsql security definer set search_path to 'public', 'pg_temp'
 as $function$
 begin
   if p_fout is null and p_actie = 'weg' then
-    delete from public.work_outlook_blok where id = p_id and status = 'weg';
+    update public.work_outlook_blok set status = 'verwijderd', bezig = false, misschien = false, attempts = 0,
+      sent_at = null, last_error = null, available_at = now() + interval '5 minutes' where id = p_id and status = 'weg';
   elsif p_fout is null then
     update public.work_outlook_blok set status = 'staat', bezig = false, misschien = true, attempts = 0,
       sent_at = now(), available_at = now(), last_error = null where id = p_id and status = 'zet';
   else
     update public.work_outlook_blok set bezig = false, last_error = left(p_fout, 60),
       onzeker = p_fout = 'outlook_onzeker',
-      misschien = misschien or p_fout in ('outlook_onzeker', 'outlook_geen_antwoord'),
+      misschien = misschien or p_fout in ('outlook_onzeker', 'outlook_geen_antwoord',
+        'outlook_ongeldig_verzoek', 'outlook_geweigerd', 'delivery_failed'),
       -- Na vijf keer niet opgeven maar rustiger: elke 3 uur. De app toont dan een melding.
       available_at = now() + case when attempts >= 5 then interval '3 hours' else attempts * interval '3 minutes' end
     where id = p_id and status = p_actie;
@@ -155,7 +182,7 @@ as $function$
 begin
   update public.work_outlook_blok set id = gen_random_uuid(), status = case when status = 'weg' then 'weg' else 'zet' end,
     attempts = 0, onzeker = false, last_error = null, available_at = now()
-  where id = p_id and user_id = p_user_id and moment > now() and not bezig;
+  where id = p_id and user_id = p_user_id and moment > now() and not bezig and status <> 'verwijderd';
   return found;
 end;
 $function$;
@@ -171,7 +198,7 @@ as $function$
     'aan', coalesce((select s.outlook_aan from public.work_reminder_settings s where s.user_id = auth.uid()), false),
     'blokken', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'taak', r.task_id, 'voor', r.moment, 'fout', r.last_error,
         'status', case when r.status = 'staat' then 'sent' when r.onzeker or r.attempts >= 5 then 'failed' else 'pending' end))
-      from public.work_outlook_blok r where r.user_id = auth.uid() and r.status <> 'weg'), '[]'::jsonb),
+      from public.work_outlook_blok r where r.user_id = auth.uid() and r.status not in ('weg', 'verwijderd')), '[]'::jsonb),
     'weg', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'begin', r.begin_op, 'naam', r.naam, 'fout', r.last_error) order by r.moment)
       from public.work_outlook_blok r where r.user_id = auth.uid() and r.status = 'weg' and r.moment > now()
         and (r.onzeker or r.attempts >= 5)), '[]'::jsonb))
@@ -198,9 +225,9 @@ do $do$ begin
     or exists (select 1 from public.work_reminder_jobs where status in ('pending','sending')
       and due_at <= now() and available_at <= now() and attempts < 5)
     or exists (select 1 from public.work_outlook_blok b join public.work_reminder_settings s on s.user_id = b.user_id and s.outlook_aan
-      where b.status in ('zet','weg') and not b.onzeker and b.available_at <= now() and b.moment > now())
+      where b.status in ('zet','weg','verwijderd') and not b.onzeker and b.available_at <= now() and b.moment > now())
     or exists (select 1 from public.work_agenda_sync a join public.work_reminder_settings s on s.user_id = a.user_id and s.agenda_aan
-      where a.status <> 'ok' and a.available_at <= now());
+      where a.status <> 'ok' and a.hash is null and a.available_at <= now());
   $cron$);
   end if;
 end $do$;
