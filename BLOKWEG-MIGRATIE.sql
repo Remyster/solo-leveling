@@ -1,7 +1,7 @@
 -- WerkHub v61: Outlook-blokken gaan mee als je een taak verzet, verandert, afvinkt of weggooit.
 -- Volgorde: OUTLOOK-MIGRATIE.sql en AGENDA-MIGRATIE.sql (al gedaan) > dit bestand > werkhub-reminders > app > Google-script.
 -- Raakt geen taken aan. Mag twee keer uitgevoerd worden. Terugdraaien: BLOKWEG-TERUGDRAAIEN.sql.
--- LET OP: de klok leest hierna ook work_outlook_blok en work_agenda_sync. Gooi die tabellen nooit weg zonder
+-- LET OP: de klok leest hierna ook work_outlook_blok, work_agenda_sync en work_blok_gewenst(). Gooi die nooit weg zonder
 -- eerst de klok terug te zetten, anders stoppen ook de herinneringen.
 begin;
 
@@ -72,8 +72,11 @@ where j.kind = 'outlook_blok' and j.due_at > now() and j.last_error is distinct 
   and (j.status in ('sent', 'sending') or j.last_error in ('outlook_onzeker', 'outlook_geen_antwoord'))
   and t.deadline is not null and t.begin_tijd is not null
   and (t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam' = j.due_at
-  and not exists (select 1 from public.work_outlook_blok b where b.task_id = t.id and b.moment = j.due_at)
-on conflict do nothing;
+  and not exists (select 1 from public.work_outlook_blok b where b.task_id = t.id and b.moment = j.due_at and b.status <> 'verwijderd')
+-- Alleen na v61 > v60 > v61: v60 kan een eerder weggehaald blok er weer in hebben gezet.
+on conflict (task_id, begin_op, eind_op, naam) do update set status = excluded.status, misschien = excluded.misschien,
+  onzeker = excluded.onzeker, last_error = excluded.last_error, sent_at = excluded.sent_at, attempts = 0
+  where work_outlook_blok.status = 'verwijderd';
 -- De oude wachtrij doet hierna niet meer mee.
 update public.work_reminder_jobs set status = 'cancelled' where kind = 'outlook_blok' and status in ('pending', 'sending');
 update public.work_reminder_jobs set last_error = 'overgenomen_v61' where kind = 'outlook_blok';
@@ -185,7 +188,11 @@ begin
     -- Staat de taak er intussen weer zo in, dan komt het nieuwe blok vanzelf.
     and not (status = 'verwijderd' and exists (select 1 from public.work_blok_gewenst() g
       where g.task_id = work_outlook_blok.task_id and g.begin_op = work_outlook_blok.begin_op
-        and g.eind_op = work_outlook_blok.eind_op and g.naam = work_outlook_blok.naam));
+        and g.eind_op = work_outlook_blok.eind_op and g.naam = work_outlook_blok.naam))
+    -- Een andere taak heeft precies zo'n blok: een tweede weghaalmail zou dat raken.
+    and not (status = 'verwijderd' and exists (select 1 from public.work_outlook_blok a
+      where a.user_id = p_user_id and a.id <> p_id and a.status in ('zet', 'staat')
+        and a.begin_op = work_outlook_blok.begin_op and a.eind_op = work_outlook_blok.eind_op and a.naam = work_outlook_blok.naam));
   return found;
 end;
 $function$;

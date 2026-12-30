@@ -6,7 +6,7 @@ begin;
 update public.work_reminder_settings set outlook_aan = false;
 -- Eerst alles wat v61 had overgenomen vrijgeven, daarna terugzetten wat er nu (misschien) echt in Outlook staat.
 update public.work_reminder_jobs set status = 'cancelled', sent_at = null, last_error = null
-where kind = 'outlook_blok' and last_error = 'overgenomen_v61';
+where kind = 'outlook_blok' and last_error = 'overgenomen_v61' and due_at > now();
 insert into public.work_reminder_jobs as j (user_id, task_id, kind, due_at, status, sent_at)
 select distinct on (b.user_id, b.task_id, b.moment) b.user_id, b.task_id, 'outlook_blok', b.moment, 'sent', coalesce(b.sent_at, now())
 from public.work_outlook_blok b join public.work_tasks t on t.id = b.task_id

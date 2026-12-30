@@ -111,7 +111,7 @@ function outlookMerk(){
 async function outlookOpnieuw(blok, knop){
   knop.disabled = true; knop.textContent = 'Versturen…';
   try{ await reminderApi('outlook-opnieuw', {blok}); knop.textContent = '📤 Opnieuw verstuurd'; }
-  catch(error){ knop.disabled = false; knop.textContent = 'Lukte niet. Nog een keer'; console.warn('Opnieuw sturen', error.message); }
+  catch(error){ knop.disabled = false; knop.textContent = /block_not_available/.test(error.message) ? 'Kan niet: je taak of een andere taak gebruikt dit blok' : 'Lukte niet. Nog een keer'; console.warn('Opnieuw sturen', error.message); }
   await laadOutlook();
 }
 // Een oud blok dat niet weg wil: dat moet je weten, anders lijkt je werkagenda voller dan hij is.
