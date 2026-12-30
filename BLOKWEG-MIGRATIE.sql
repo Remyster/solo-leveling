@@ -13,7 +13,7 @@ create table if not exists public.work_outlook_blok (
   task_id uuid not null,
   begin_op text not null, eind_op text not null, naam text not null, -- Nederlandse tijd, zoals in de mail
   moment timestamptz not null,
-  status text not null default 'zet' check (status in ('zet','staat','weg','verwijderd')), -- moet erin / verstuurd / moet weg / net weg
+  status text not null default 'zet' check (status in ('zet','staat','weg','verwijderd')), -- moet erin / verstuurd / moet weg / weghaalmail verstuurd
   bezig boolean not null default false,
   misschien boolean not null default false,        -- kan al verstuurd zijn, ook al kwam er geen antwoord
   onzeker boolean not null default false,          -- halverwege gestopt: niet gokken, Remy kijkt zelf
@@ -123,8 +123,7 @@ begin
   where r.user_id = p_user_id and r.status = 'verwijderd' and r.available_at <= now() and r.moment > now()
     and exists (select 1 from public.work_blok_gewenst() g
       where g.task_id = r.task_id and g.begin_op = r.begin_op and g.eind_op = r.eind_op and g.naam = r.naam);
-  delete from public.work_outlook_blok r
-  where r.user_id = p_user_id and r.status = 'verwijderd' and r.available_at <= now();
+  -- De rest blijft tot de begintijd staan: Power Automate mist soms een mail, dan kan Remy hem nog eens sturen.
 
   insert into public.work_outlook_blok (user_id, task_id, begin_op, eind_op, naam, moment)
   select p_user_id, g.task_id, g.begin_op, g.eind_op, g.naam, g.moment from public.work_blok_gewenst() g
@@ -180,9 +179,13 @@ returns boolean
 language plpgsql security definer set search_path to 'public', 'pg_temp'
 as $function$
 begin
-  update public.work_outlook_blok set id = gen_random_uuid(), status = case when status = 'weg' then 'weg' else 'zet' end,
+  update public.work_outlook_blok set id = gen_random_uuid(), status = case when status in ('weg', 'verwijderd') then 'weg' else 'zet' end,
     attempts = 0, onzeker = false, last_error = null, available_at = now()
-  where id = p_id and user_id = p_user_id and moment > now() and not bezig and status <> 'verwijderd';
+  where id = p_id and user_id = p_user_id and moment > now() and not bezig
+    -- Staat de taak er intussen weer zo in, dan komt het nieuwe blok vanzelf.
+    and not (status = 'verwijderd' and exists (select 1 from public.work_blok_gewenst() g
+      where g.task_id = work_outlook_blok.task_id and g.begin_op = work_outlook_blok.begin_op
+        and g.eind_op = work_outlook_blok.eind_op and g.naam = work_outlook_blok.naam));
   return found;
 end;
 $function$;
@@ -190,6 +193,7 @@ revoke all on function public.work_blok_opnieuw(uuid, uuid) from public, anon, a
 grant execute on function public.work_blok_opnieuw(uuid, uuid) to service_role;
 
 -- Wat de app mag zien. blokken: zelfde vorm als in v57. weg: oude blokken die niet weg willen.
+-- weggehaald: de laatste tien weghaalmails, voor als Power Automate er een miste.
 create or replace function public.work_outlook_stand()
 returns jsonb
 language sql stable security definer set search_path to 'public', 'pg_temp'
@@ -201,7 +205,10 @@ as $function$
       from public.work_outlook_blok r where r.user_id = auth.uid() and r.status not in ('weg', 'verwijderd')), '[]'::jsonb),
     'weg', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'begin', r.begin_op, 'naam', r.naam, 'fout', r.last_error) order by r.moment)
       from public.work_outlook_blok r where r.user_id = auth.uid() and r.status = 'weg' and r.moment > now()
-        and (r.onzeker or r.attempts >= 5)), '[]'::jsonb))
+        and (r.onzeker or r.attempts >= 5)), '[]'::jsonb),
+    'weggehaald', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'begin', r.begin_op, 'naam', r.naam) order by r.available_at desc)
+      from (select * from public.work_outlook_blok b where b.user_id = auth.uid() and b.status = 'verwijderd' and b.moment > now()
+        order by b.available_at desc limit 10) r), '[]'::jsonb))
 $function$;
 revoke all on function public.work_outlook_stand() from public, anon;
 grant execute on function public.work_outlook_stand() to authenticated;
@@ -225,7 +232,9 @@ do $do$ begin
     or exists (select 1 from public.work_reminder_jobs where status in ('pending','sending')
       and due_at <= now() and available_at <= now() and attempts < 5)
     or exists (select 1 from public.work_outlook_blok b join public.work_reminder_settings s on s.user_id = b.user_id and s.outlook_aan
-      where b.status in ('zet','weg','verwijderd') and not b.onzeker and b.available_at <= now() and b.moment > now())
+      where not b.onzeker and b.available_at <= now() and b.moment > now() and (b.status in ('zet','weg')
+        or (b.status = 'verwijderd' and exists (select 1 from public.work_blok_gewenst() g
+          where g.task_id = b.task_id and g.begin_op = b.begin_op and g.eind_op = b.eind_op and g.naam = b.naam))))
     or exists (select 1 from public.work_agenda_sync a join public.work_reminder_settings s on s.user_id = a.user_id and s.agenda_aan
       where a.status <> 'ok' and a.hash is null and a.available_at <= now());
   $cron$);

@@ -545,7 +545,7 @@ async function openTaskSheet(id, {metMail=false, start=null}={}){
     planBron = null;
     const verzet = outlookVerstuurd(id) && (payload.deadline !== (t.deadline||null) || payload.begin_tijd !== ((t.begin_tijd||'').slice(0,5)||null));
     start?.klaar();
-    closeSheet(); toast(verzet ? 'Opgeslagen. Het oude blok in Outlook gaat vanzelf weg.' : 'Opgeslagen'); loadTaken();
+    closeSheet(); toast(verzet ? 'Opgeslagen. Het oude blok in Outlook wordt weggehaald.' : 'Opgeslagen'); loadTaken();
     if(payload.outlook_blok && w.begin) outlookSein(opgeslagen);
   });
 }
@@ -602,5 +602,5 @@ async function wisTaak(tabel, t, knop){
   planBron = null;
   closeSheet(); loadTaken();
   const inOutlook = tabel === 'work_tasks' && outlookVerstuurd(t.id);
-  toastActie(inOutlook ? '🗑 Verwijderd. Het blok in Outlook gaat ook weg.' : '🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
+  toastActie(inOutlook ? '🗑 Verwijderd. Het blok in Outlook wordt ook weggehaald.' : '🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
 }

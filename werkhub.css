@@ -350,3 +350,7 @@ details.meer > summary::after{content:'▾'; margin-left:6px;}
 .koppel-kop{margin:18px 0 6px; font-size:16px;}
 .agenda-alarm{display:block; width:100%; min-height:44px; margin:0 0 12px; padding:10px 14px; text-align:left; font:inherit; font-size:14px; color:#7a2e0b; background:#fff1e6; border:1px solid #f0b48a; border-radius:12px; cursor:pointer;}
 .agenda-alarm.hidden{display:none;}
+.outlook-oud{margin-top:12px;}
+.outlook-oud summary{min-height:44px; display:flex; align-items:center; cursor:pointer; font-size:14px; font-weight:600; color:var(--blue-dark);}
+.outlook-oud summary::before{content:'▸'; margin-right:8px;}
+.outlook-oud[open] summary::before{content:'▾';}

@@ -1,10 +1,17 @@
 -- Terug naar v60 zonder iets te wissen. Zet Outlook uit; taken en blokken in Outlook blijven staan.
 -- Volgorde: 1. dit bestand  2. werkhub-reminders en app van v60 (tag voor-v61)  3. OUTLOOK-MIGRATIE.sql opnieuw
 -- (zet work_claim_outlook en work_outlook_stand terug)  4. pas daarna de schakelaar weer aan.
--- Let op: v60 weet niet wat v61 verstuurd heeft. Blokken die al in Outlook staan kan hij dus nog een keer sturen:
--- zet bij die taken eerst het Outlook-vinkje uit. De klok gaat terug naar v56-v60.
+-- Wat v61 verstuurd heeft komt als "verstuurd" in de oude wachtrij, zodat v60 het niet nog eens stuurt. De klok gaat terug naar v56-v60.
 begin;
 update public.work_reminder_settings set outlook_aan = false;
+-- Eerst alles wat v61 had overgenomen vrijgeven, daarna terugzetten wat er nu (misschien) echt in Outlook staat.
+update public.work_reminder_jobs set status = 'cancelled', sent_at = null, last_error = null
+where kind = 'outlook_blok' and last_error = 'overgenomen_v61';
+insert into public.work_reminder_jobs as j (user_id, task_id, kind, due_at, status, sent_at)
+select distinct on (b.user_id, b.task_id, b.moment) b.user_id, b.task_id, 'outlook_blok', b.moment, 'sent', coalesce(b.sent_at, now())
+from public.work_outlook_blok b join public.work_tasks t on t.id = b.task_id
+where b.moment > now() and (b.status in ('staat', 'weg') or (b.status = 'zet' and (b.misschien or b.bezig)))
+on conflict (user_id, task_id, kind, due_at) do update set status = 'sent', sent_at = excluded.sent_at, last_error = null;
 do $do$ begin
   if to_regclass('cron.job') is not null then
     perform cron.alter_job(
