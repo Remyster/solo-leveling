@@ -267,9 +267,10 @@ async function outlookScript(inhoud, soort = "outlook") {
       body: JSON.stringify({ ...inhoud, sleutel }), signal: AbortSignal.timeout(25_000) });
     data = JSON.parse(await response.text());
   } catch { throw new HttpError(503, `${soort}_geen_antwoord`); }
+  // Het script van v57 kent de agenda niet en struikelt dan over het ontbrekende nummer.
+  if (soort === "agenda" && inhoud.actie === "proef" && data?.fout === "nummer_ongeldig") throw new HttpError(503, "agenda_script_oud");
   // Ook bij een fout geeft Google vaak 200: alleen ok:true telt.
   if (data?.ok !== true) throw new HttpError(503, `${soort}_${/^[a-z_]{1,40}$/.test(data?.fout || "") ? data.fout : "geweigerd"}`);
-  // Het script van v57 kent de agenda niet.
   if (soort === "agenda" && data.agenda !== true) throw new HttpError(503, "agenda_script_oud");
 }
 
@@ -312,7 +313,8 @@ async function deliverOutlook(taskId = null) {
 // De database vergelijkt je taken met wat er in Google staat (work_claim_agenda). Hier alleen uitvoeren.
 async function deliverAgenda() {
   let gedaan = 0, mislukt = 0;
-  for (let ronde = 0; ronde < 4; ronde++) {
+  const stop = Date.now() + 60_000; // de rest pakt de volgende ronde
+  for (let ronde = 0; ronde < 40 && Date.now() < stop; ronde++) {
     const werk = await database("rpc/work_claim_agenda", { method: "POST", body: JSON.stringify({ p_user_id: required("REMINDER_OWNER_ID") }) });
     if (!werk.length) break;
     for (const w of werk) {

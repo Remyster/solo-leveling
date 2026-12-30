@@ -35,10 +35,10 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('work_claim_agenda:' || p_user_id::text, 0));
   if not exists (select 1 from public.work_reminder_settings s where s.user_id = p_user_id and s.agenda_aan) then return; end if;
 
-  create temp table if not exists _gewenst (task_id uuid primary key, vast boolean, moment timestamptz, hash text,
+  create temp table if not exists pg_temp._gewenst (task_id uuid primary key, vast boolean, moment timestamptz, hash text,
     titel text, waar text, begin_op text, eind_op text) on commit drop;
-  truncate _gewenst;
-  insert into _gewenst
+  truncate pg_temp._gewenst;
+  insert into pg_temp._gewenst
   select x.id, x.vast, x.b at time zone 'Europe/Amsterdam', md5(jsonb_build_array(x.titel, x.waar, x.b, x.e)::text),
     x.titel, x.waar, to_char(x.b, 'YYYY-MM-DD HH24:MI'), to_char(x.e, 'YYYY-MM-DD HH24:MI')
   from (
@@ -53,31 +53,38 @@ begin
 
   -- Vaste taak die al geweest is en nu op de volgende datum staat: de oude afspraak blijft als
   -- geschiedenis staan, de nieuwe datum krijgt een eigen afspraak.
-  delete from public.work_agenda_sync r using _gewenst g
+  delete from public.work_agenda_sync r using pg_temp._gewenst g
   where r.user_id = p_user_id and g.task_id = r.task_id and g.vast and r.moment <= now() and g.moment <> r.moment
     and not (r.status = 'bezig' and r.available_at > now());
   -- Taak klaar, weg of zonder tijd: wat al geweest is blijft staan, wat nooit verstuurd is hoeft niet weg.
   delete from public.work_agenda_sync r
-  where r.user_id = p_user_id and not exists (select 1 from _gewenst g where g.task_id = r.task_id)
+  where r.user_id = p_user_id and not exists (select 1 from pg_temp._gewenst g where g.task_id = r.task_id)
     and (r.moment <= now() or r.poging_hash is null) and not (r.status = 'bezig' and r.available_at > now());
 
   insert into public.work_agenda_sync (user_id, task_id, moment)
-  select p_user_id, g.task_id, g.moment from _gewenst g where g.moment > now()
+  select p_user_id, g.task_id, g.moment from pg_temp._gewenst g where g.moment > now()
   on conflict (task_id) do nothing;
 
   -- Iets anders dan de vorige poging? Dan weer vanaf nul proberen.
-  update public.work_agenda_sync r set attempts = 0, available_at = now(), status = 'wacht', last_error = null
-  from (select r2.id, coalesce(g.hash, 'weg') as doel from public.work_agenda_sync r2 left join _gewenst g on g.task_id = r2.task_id) d
+  -- Gaf Google net geen antwoord, dan kan die opdracht nog lopen: eerst de wachttijd uitzitten.
+  update public.work_agenda_sync r set attempts = 0, status = 'wacht', last_error = null,
+    available_at = case when r.last_error = 'agenda_geen_antwoord' then greatest(r.available_at, now()) else now() end
+  from (select r2.id, coalesce(g.hash, 'weg') as doel from public.work_agenda_sync r2 left join pg_temp._gewenst g on g.task_id = r2.task_id) d
   where d.id = r.id and r.user_id = p_user_id and r.hash is distinct from d.doel and r.poging_hash is distinct from d.doel
     and not (r.status = 'bezig' and r.available_at > now());
 
+  -- Vijf keer geprobeerd en geen antwoord bewaard: zichtbaar mislukt, niet eeuwig "onderweg".
+  update public.work_agenda_sync r set status = 'mislukt', last_error = coalesce(r.last_error, 'agenda_geen_antwoord')
+  where r.user_id = p_user_id and r.status in ('wacht', 'bezig') and r.attempts >= 5 and r.available_at <= now();
+
+  -- Eén tegelijk: breekt de ronde af, dan hebben de andere taken geen poging verloren.
   return query
   with kandidaat as (
     select r.id, coalesce(g.hash, 'weg') as doel, g.titel, g.waar, g.begin_op, g.eind_op
-    from public.work_agenda_sync r left join _gewenst g on g.task_id = r.task_id
+    from public.work_agenda_sync r left join pg_temp._gewenst g on g.task_id = r.task_id
     where r.user_id = p_user_id and r.hash is distinct from coalesce(g.hash, 'weg')
       and r.available_at <= now() and r.attempts < 5
-    order by r.moment limit 5
+    order by r.moment limit 1
   ), bezig as (
     -- hash leeg: tot het script antwoordt weten we niet zeker wat er in Google staat.
     update public.work_agenda_sync r set status = 'bezig', hash = null, poging_hash = k.doel,

@@ -29,7 +29,7 @@ function verwerk(v) {
   var tekst = String(v.beschrijving || '').slice(0, TEKST_MAX);
 
   var slot = LockService.getScriptLock();
-  if (!slot.tryLock(10000)) return { ok: false, fout: 'bezig' };
+  if (!slot.tryLock(20000)) return { ok: false, fout: 'bezig' };
   try {
     // Eén mail per taak per begintijd.
     var kenmerk = 'blok_' + v.id + '_' + v.begin.replace(/\D/g, ''), eerder = props.getProperty(kenmerk);

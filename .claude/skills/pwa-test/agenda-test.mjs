@@ -33,7 +33,7 @@ eis(script({soort:'agenda',actie:'zet',sleutel:props.SLEUTEL,nr:randomUUID(),beg
 const env={SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'k',REMINDER_OWNER_ID:ik,REMINDER_CRON_SECRET:'cron',OUTLOOK_SCRIPT_URL:'https://script.google.com/macros/s/AbC-1/exec',OUTLOOK_SCRIPT_KEY:props.SLEUTEL};
 let handler, roepen=0, tijdens=null, bewaarFout=false; const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s});
 const nepFetch=async(u,o={})=>{const url=new URL(String(u)),b=o.body?JSON.parse(o.body):null,t=url.pathname.split('/').pop();
- if(url.host==='script.google.com'){roepen++;if(tijdens){const f=tijdens;tijdens=null;await f();}if(google==='plat')throw new Error('net');if(google==='oud')return J({ok:true,proef:true});const r=script(b);if(google==='kwijt')throw new Error('timeout');return J(r);}
+ if(url.host==='script.google.com'){roepen++;if(tijdens){const f=tijdens;tijdens=null;await f();}if(google==='plat')throw new Error('net');if(google==='v57')return J({ok:false,fout:'nummer_ongeldig'});if(google==='oud')return J({ok:true,proef:true});const r=script(b);if(google==='kwijt')throw new Error('timeout');return J(r);}
  if(url.pathname.includes('/auth/'))return J({id:ik,email:'x@y.test'});
  if(t==='work_claim_agenda')return J(await q('select * from work_claim_agenda($1)',[b.p_user_id]));
  if(t==='work_klaar_agenda'){if(bewaarFout)return J({},500);await q('select work_klaar_agenda($1,$2,$3,$4)',[b.p_id,b.p_hash,b.p_begin,b.p_fout]);return J(null);}
@@ -48,7 +48,8 @@ const zet=(id,s)=>db.query(`update work_tasks set ${s} where id=$1`,[id]), rij=a
 const er=()=>kal.filter(x=>!x.weg), nl=ms=>new Date(ms).toLocaleString('sv-SE',{timeZone:'Europe/Amsterdam'}).slice(0,16), vrij=()=>db.exec(`update work_agenda_sync set available_at=now()-interval '1 minute'`);
 
 const a=await taak({titel:'Oude bestaande taak',waar:'LWS'}); await klok(); eis(!roepen,'uit: niets naar Google');
-google='oud';eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_script_oud','oud script herkend');google='recht';eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_toestemming','toestemming ontbreekt');google='ok';
+{const r=await roep('agenda-aan',{aan:true});eis(r[0]===200,'proef kan');await roep('agenda-aan',{aan:false});}
+google='v57';eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_script_oud','script van v57 herkend');google='oud';eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_script_oud','oud script herkend');google='recht';eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_toestemming','toestemming ontbreekt');google='ok';
 agendas=['Privé'];eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_niet_gevonden','agenda ontbreekt');agendas=['Werk','werk '];eis((await roep('agenda-aan',{aan:true}))[1].error==='agenda_naam_dubbel','dubbele naam');agendas=['Werk','Privé'];
 eis(!(await q('select agenda_aan x from work_reminder_settings'))[0].x&&!er().length,'na fouten nog uit');
 eis((await roep('agenda-aan',{aan:true}))[0]===200&&!er().length,'aanzetten zet zelf nog niets');
@@ -68,6 +69,11 @@ await zet(a,`status='klaar'`);await roep('agenda');eis(!er().length,'vooraf klaa
 {const t=await taak({titel:'Eenmalig te laat'});await roep('agenda');await db.query(`update work_agenda_sync set moment=now()-interval '1 hour' where task_id=$1`,[t]);await zet(t,`deadline='2099-02-01'`);await roep('agenda');eis(er().length===1&&nl(er()[0].b).startsWith('2099-02-01'),'eenmalige taak schuift gewoon mee');
  await db.query(`update work_agenda_sync set moment=now()-interval '1 hour' where task_id=$1`,[t]);await zet(t,`status='klaar'`);await roep('agenda');eis(er().length===1&&!(await rij(t)),'geweest en klaar: blijft staan');kal=[];}
 // storingen
+{const ids=[];for(let i=0;i<4;i++)ids.push(await taak({titel:'Uitval '+i}));google='plat';await roep('agenda');const p=await Promise.all(ids.map(rij));eis(p.filter(r=>r.attempts).length===1,'uitval kost maar een taak een poging '+p.map(r=>r.attempts));
+ const s=p.find(r=>r.attempts);await db.query(`update work_agenda_sync set status='bezig',attempts=5,last_error=null,available_at=now()-interval '1 minute' where id=$1`,[s.id]);await roep('agenda');eis((await q('select status from work_agenda_sync where id=$1',[s.id]))[0].status==='mislukt','blijft niet eeuwig onderweg');
+ google='ok';await roep('agenda-aan',{aan:true});await vrij();await roep('agenda');eis(er().filter(x=>/^Uitval/.test(x.titel)).length===4,'na aanzetten alles alsnog');
+ google='plat';await zet(ids[0],`titel='Uitval A'`);await roep('agenda');google='ok';await zet(ids[0],`titel='Uitval B'`);await roep('agenda');eis(!er().some(x=>x.titel==='Uitval B'),'eerst wachten op een mogelijk nog lopende opdracht');await vrij();await roep('agenda');eis(er().some(x=>x.titel==='Uitval B'),'daarna bijgewerkt');
+ await db.query('delete from work_tasks');await roep('agenda');eis(!er().length,'opgeruimd');}
 {const t=await taak();google='plat';await roep('agenda');let r=await rij(t);eis(r.status==='wacht'&&r.last_error==='agenda_geen_antwoord','storing: wacht');google='ok';await vrij();await klok();eis(er().length===1&&(await rij(t)).status==='ok','daarna alsnog');
  const u=await taak({titel:'Kwijt'});google='kwijt';await roep('agenda');google='ok';await vrij();await klok();eis(er().filter(x=>x.titel==='Kwijt').length===1,'antwoord kwijt: niet dubbel');
  const v=await taak({titel:'Half'});maakStop=true;await roep('agenda');await vrij();await klok();eis(er().filter(x=>x.titel==='Half').length===1,'halverwege gestopt: niet dubbel');
