@@ -116,9 +116,17 @@ function kiesVast(titel, uitleg, opties){
 async function patchTaak(id, body){
   await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify({...body, updated_at:new Date().toISOString()})});
 }
+// Een herinnering van een vaste taak schuift evenveel dagen mee als de taak zelf.
+function schuifHerinnering(t, nieuweDatum){
+  if(!t.herinner_at) return {};
+  const dag = d => new Date(`${d}T12:00:00`);
+  const dagen = Math.round((dag(nieuweDatum) - dag(t.deadline || isoDatum(new Date()))) / 864e5);
+  const h = new Date(t.herinner_at); h.setDate(h.getDate() + dagen);
+  return {herinner_at:h.toISOString()};
+}
 function terugdraaien(t){
   return async ()=>{
-    await patchTaak(t.id, {status:t.status, deadline:t.deadline||null, ritme_datum:t.ritme_datum||null});
+    await patchTaak(t.id, {status:t.status, deadline:t.deadline||null, ritme_datum:t.ritme_datum||null, ...(t.herinner_at ? {herinner_at:t.herinner_at} : {})});
     loadProjecten();
   };
 }
@@ -134,7 +142,7 @@ async function vasteTaakGedaan(t){
     ]);
     if(!volgende) return false;
   }
-  await patchTaak(t.id, {deadline:volgende, ritme_datum:null, status:'backlog'});
+  await patchTaak(t.id, {deadline:volgende, ritme_datum:null, status:'backlog', ...schuifHerinnering(t, volgende)});
   toastActie(`✓ Gedaan, volgende keer ${datumLang(volgende)}`, 'Ongedaan', terugdraaien(t));
   return true;
 }
@@ -146,7 +154,7 @@ async function verzetVast(id, wat, knop){
   try{
     if(wat === 'overslaan'){
       const nieuw = volgendeInRitme(t);
-      await patchTaak(id, {deadline:nieuw, ritme_datum:null});
+      await patchTaak(id, {deadline:nieuw, ritme_datum:null, ...schuifHerinnering(t, nieuw)});
       toastActie(`⏭ Overgeslagen, volgende keer ${datumLang(nieuw)}`, 'Ongedaan', terugdraaien(t));
     } else {
       const nieuw = plusDagen(Number(wat));
@@ -160,7 +168,7 @@ async function verzetVast(id, wat, knop){
         if(!keuze) return;
         eenmalig = keuze === 'eenmalig';
       }
-      await patchTaak(id, {deadline:nieuw, ritme_datum: eenmalig ? ritmeDag(t) : null});
+      await patchTaak(id, {deadline:nieuw, ritme_datum: eenmalig ? ritmeDag(t) : null, ...schuifHerinnering(t, nieuw)});
       toastActie(`⏩ ${eenmalig ? 'Deze keer' : 'Voortaan'} ${datumLang(nieuw)}`, 'Ongedaan', terugdraaien(t));
     }
     loadProjecten();

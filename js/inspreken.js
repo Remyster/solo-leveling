@@ -70,7 +70,7 @@ async function inspreekOpnemen(tik){
   });
 }
 async function inspreekUitschrijven(samples){
-  if(!await requireAuth()) throw new Error('Log opnieuw in.');
+  if(!await requireAuth()){ toonLogin(); throw new Error('Je was uitgelogd. Log in en tik op Opnieuw proberen.'); }
   const stopper = new AbortController(), timer = setTimeout(()=>stopper.abort(), 90000);
   try{
     const res = await fetch(`${SB_URL}/functions/v1/werkplek-ai`, {method:'POST', cache:'no-store', signal:stopper.signal,

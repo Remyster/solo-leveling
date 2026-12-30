@@ -159,6 +159,7 @@ async function authRefresh(){
 }
 
 function authLogout(){
+  try{ localStorage.removeItem('werkhubConcept'); }catch(e){}
   setAuthSession(null, true);
   location.reload();
 }
@@ -192,8 +193,9 @@ async function sb(path, opts={}){
     // Eerst verversen en één keer opnieuw proberen; pas dan dit apparaat uitloggen
     // (alleen WerkHub, niet de AI Hub: die kan nog een geldige login hebben).
     if(!opts._opnieuw && await authRefresh()) return sb(path, { ...opts, _opnieuw:true });
-    setAuthSession(null); location.reload();
-    throw new Error('Sessie verlopen, opnieuw inloggen');
+    // Niet herladen: getypte tekst, foto en opname moeten blijven staan tot je weer ingelogd bent.
+    setAuthSession(null); toonLogin();
+    throw new Error('Je was uitgelogd. Log in en probeer het nog eens.');
   }
   if(!res.ok){
     const bodyText = await res.text();
@@ -207,6 +209,7 @@ async function sb(path, opts={}){
 }
 
 async function uploadFoto(file){
+  if(!await requireAuth()){ toonLogin(); throw new Error('Je was uitgelogd. Log in en probeer het nog eens.'); }
   const path = `werkhub/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g,'_')}`;
   const res = await fetch(`${SB_URL}/storage/v1/object/notitie-fotos/${path}`, {
     method:'POST',

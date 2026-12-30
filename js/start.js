@@ -1,4 +1,9 @@
 // ============ INIT ============
+let appGeopend = false;
+// Inlogscherm over de app heen leggen; wat je bezig was blijft eronder staan.
+function toonLogin(){
+  document.getElementById('loginGate').classList.remove('hidden');
+}
 async function boot(){
   const ok = await requireAuth();
   if(ok){
@@ -6,6 +11,12 @@ async function boot(){
     document.getElementById('appHeader').classList.remove('hidden');
     document.getElementById('appMain').classList.remove('hidden');
     document.getElementById('appNav').classList.remove('hidden');
+    if(appGeopend){ // opnieuw ingelogd: blijf op hetzelfde tabblad
+      const nu = document.querySelector('nav.tabs button.active')?.dataset.tab || 'vandaag';
+      switchTab(nu); return;
+    }
+    appGeopend = true;
+    herstelConcept();
     const requestedTab = new URL(location.href).searchParams.get('tab');
     if(requestedTab && (tabs.includes(requestedTab) || OUDE_TABS[requestedTab])) switchTab(requestedTab);
     else loadVandaag();

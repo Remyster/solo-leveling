@@ -140,6 +140,8 @@ $t('takenLijst').addEventListener('click', async e=>{
   if(doe === 'dag-weg'){ const u = new URL(location.href); u.searchParams.delete('datum'); history.replaceState(null,'',u); tekenTaken(); return; }
   if(!rij) return;
   const {bron, id} = rij.dataset;
+  // Zodra je iets met een taak doet, vervalt Ongedaan: anders wist die ook je nieuwe wijziging.
+  if(['open','klaar','verzet'].includes(doe)) sluitMelding();
   if(['sorteer','kies','weg'].includes(doe)){
     const item = taakData.sorteren.find(x=>x.bron === bron && String(x.id) === id);
     if(!item) return;
@@ -186,6 +188,7 @@ let meldTimer = null;
 function sluitMelding(){ clearTimeout(meldTimer); $t('takenMelding').classList.add('hidden'); }
 function toonMelding(res, inv, naUndo){
   const host = $t('takenMelding');
+  let teruggezet = false;
   host.innerHTML = `<p>${escapeHtml(res.label)}: <b>${escapeHtml(res.titel)}</b>${res.detail ? `<br>${escapeHtml(res.detail)}` : ''}</p>
     <div><button type="button" data-m="undo">↩ Ongedaan</button><button type="button" data-m="plek">Verplaats</button><button type="button" class="sluit" data-m="dicht" aria-label="Sluiten">✕</button></div>`;
   host.classList.remove('hidden');
@@ -194,7 +197,11 @@ function toonMelding(res, inv, naUndo){
   host.querySelector('[data-m=dicht]').onclick = sluitMelding;
   host.querySelector('[data-m=undo]').onclick = async e=>{
     e.target.disabled = true; clearTimeout(meldTimer);
-    try{ await res.undo(); await naUndo(); sluitMelding(); toast('Teruggezet'); }
+    // Eerst je tekst of bericht terug, dan pas de taak weg. Gaat het tweede mis, dan is er niets kwijt.
+    try{
+      if(!teruggezet){ await naUndo(); teruggezet = true; }
+      await res.undo(); sluitMelding(); toast('Teruggezet');
+    }
     catch(error){ e.target.disabled = false; toast('Ongedaan maken mislukt: ' + error.message); }
     ververs();
   };
@@ -277,6 +284,26 @@ function toonInvoer(){
   $t('invTekst').style.height = 'auto';
   $t('invTekst').style.height = Math.min($t('invTekst').scrollHeight, 160) + 'px';
 }
+// Concept op dit toestel: overleeft uitloggen, herladen en een app die iOS op de achtergrond sluit.
+function bewaarConcept(){
+  try{
+    const tekst = $t('invTekst').value;
+    if(tekst.trim()) localStorage.setItem('werkhubConcept', JSON.stringify({tekst, herinner:$t('invHerinner').value, soort:takenSoort}));
+    else localStorage.removeItem('werkhubConcept');
+  }catch(e){ /* opslag vol of uit: dan alleen in het scherm */ }
+}
+function herstelConcept(){
+  try{
+    const c = JSON.parse(localStorage.getItem('werkhubConcept') || 'null');
+    if(!c?.tekst || $t('invTekst').value) return;
+    // Zelfde schakelaar als toen, anders gaat een privétekst straks naar werk.
+    if(['werk','prive','alles'].includes(c.soort) && c.soort !== takenSoort) zetSoort(c.soort);
+    $t('invTekst').value = c.tekst;
+    if(c.herinner){ $t('invHerinner').value = c.herinner; $t('invHerinnerRij').classList.remove('hidden'); }
+    invStatus('Dit stond er nog. Tik op ➤ om het op te slaan.');
+    toonInvoer();
+  }catch(e){ /* kapot concept negeren */ }
+}
 function invStatus(tekst, actie){
   const host = $t('invStatus');
   host.textContent = tekst || '';
@@ -286,7 +313,7 @@ function zetSoort(soort){
   takenSoort = soort;
   document.querySelectorAll('#takenSchakel button').forEach(b=>{ b.classList.toggle('sel', b.dataset.s === soort); b.setAttribute('aria-pressed', b.dataset.s === soort); });
   tegelOpen = '';
-  toonInvoer();
+  bewaarConcept(); toonInvoer();
   $t('takenLijst').innerHTML = '';
   loadTaken();
 }
@@ -296,6 +323,7 @@ async function verstuurInvoer(){
   const herinnerVeld = $t('invHerinner').value;
   if(herinnerVeld && new Date(herinnerVeld).getTime() <= Date.now()){ invStatus('Kies een herinnering in de toekomst.'); return; }
   const start = takenSoort;
+  bewaarConcept();
   invoerBezig = true; sluitMelding(); toonInvoer(); invStatus('✨ Ik zet het op de goede plek…');
   try{
     let v = {keuze:'inbox'}, opmerking = '';
@@ -312,14 +340,14 @@ async function verstuurInvoer(){
     const res = await zetWeg(inv);
     const fotoWas = invoerFoto;
     $t('invTekst').value = ''; $t('invHerinner').value = ''; $t('invHerinnerRij').classList.add('hidden');
-    invoerFoto = null; invoerViaSpraak = false;
+    invoerFoto = null; invoerViaSpraak = false; bewaarConcept();
     invStatus(opmerking);
     toonMelding(res, inv, async ()=>{
       const veld = $t('invTekst');
       veld.value = [tekst, veld.value.trim()].filter(Boolean).join('\n');
       if(!invoerFoto) invoerFoto = fotoWas;
       if(herinnerVeld){ $t('invHerinner').value = herinnerVeld; $t('invHerinnerRij').classList.remove('hidden'); }
-      toonInvoer();
+      bewaarConcept(); toonInvoer();
     });
     if(navigator.vibrate) navigator.vibrate(15);
     ververs();
@@ -360,7 +388,8 @@ async function spreekIn(){
 }
 
 document.querySelectorAll('#takenSchakel button').forEach(b=>b.addEventListener('click', ()=>{ if(!invoerBezig && !inspreekStop) zetSoort(b.dataset.s); }));
-$t('invTekst').addEventListener('input', ()=>{ if(!$t('invTekst').value) invoerViaSpraak = false; toonInvoer(); });
+$t('invTekst').addEventListener('input', ()=>{ if(!$t('invTekst').value) invoerViaSpraak = false; bewaarConcept(); toonInvoer(); });
+$t('invHerinner').addEventListener('change', bewaarConcept);
 $t('invTekst').addEventListener('keydown', e=>{ if(e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); verstuurInvoer(); } });
 $t('invStuur').addEventListener('click', verstuurInvoer);
 $t('invMic').addEventListener('click', spreekIn);
@@ -376,7 +405,7 @@ $t('invLink').addEventListener('click', async ()=>{
   try{ link = (await navigator.clipboard.readText()).trim(); }catch(e){ /* geen toegang tot het klembord: zelf plakken */ }
   if(/^https?:\/\/\S+$/i.test(link) && !veld.value.includes(link)) veld.value = [veld.value.trim(), link].filter(Boolean).join(' ');
   else invStatus('Plak je link in het vak.');
-  veld.focus(); toonInvoer();
+  veld.focus(); bewaarConcept(); toonInvoer();
 });
 $t('invMail').addEventListener('click', ()=>openTaskSheet(null, {metMail:true}).catch(e=>toast(e.message)));
 $t('invHerinnerKnop').addEventListener('click', ()=>{

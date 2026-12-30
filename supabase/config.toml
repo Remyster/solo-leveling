@@ -1,0 +1,7 @@
+# Vastgelegd zodat publiceren dit nooit per ongeluk omzet.
+# werkhub-reminders: cron en de Telegram-webhook sturen geen login mee; de functie controleert zelf.
+[functions.werkhub-reminders]
+verify_jwt = false
+
+[functions.werkhub-agenda]
+verify_jwt = true

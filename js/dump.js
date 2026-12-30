@@ -99,8 +99,8 @@ async function maakRij(tabel, body){
   return rij;
 }
 async function wisRij(tabel, id){
-  const rijen = await sb(`${tabel}?id=eq.${id}`, {method:'DELETE'});
-  if(Array.isArray(rijen) && !rijen.length) throw new Error('Er is niets weggehaald; laad de lijst opnieuw');
+  // Al weg is ook goed: dan kan Ongedaan na een storing gewoon nog een keer.
+  await sb(`${tabel}?id=eq.${id}`, {method:'DELETE'});
 }
 
 // Zet iets op zijn plek. Geeft terug waar het heen ging en hoe je het ongedaan maakt.
@@ -115,7 +115,7 @@ async function zetWeg(inv){
   if(inv.herinner) await controleerHerinnering(inv.herinner);
   const uit = (tabel, rij, label, extra={}) => ({label, titel, keuze, soort:inv.soort, undo:()=>wisRij(tabel, rij.id), ...extra});
   const herinner = inv.herinner ? {herinner_at:inv.herinner} : {};
-  const wanneer = [inv.datum ? datumKortRelatief(inv.datum) + (inv.tijd ? ` om ${inv.tijd}` : '') : '', inv.herinner ? `herinnering ${herinnerTekst(inv.herinner)}` : ''].filter(Boolean).join(' · ');
+  const wanneer = [inv.datum && keuze !== 'subtaak' ? datumKortRelatief(inv.datum) + (inv.tijd ? ` om ${inv.tijd}` : '') : '', inv.herinner ? `herinnering ${herinnerTekst(inv.herinner)}` : ''].filter(Boolean).join(' · ');
   const taak = ['urgent','belangrijk','subtaak'].includes(keuze);
   const label = BESTEMMINGEN.find(([k])=>k===keuze)[1] + (prive ? ' (privé)' : '');
 
@@ -140,8 +140,7 @@ async function zetWeg(inv){
     await maakRij('werkplek_documents', [blad]);
     // De Werkplek kan het blad al opgehaald hebben. Als "verwijderd" markeren haalt het daar ook weg.
     return uit('werkplek_documents', blad, label, {detail:'bij Dump notities in de Werkplek',
-      undo:async ()=>{ const r = await sb(`werkplek_documents?id=eq.${blad.id}`, {method:'PATCH', body:JSON.stringify({deleted:true})});
-        if(Array.isArray(r) && !r.length) throw new Error('Er is niets weggehaald'); }});
+      undo:()=>sb(`werkplek_documents?id=eq.${blad.id}`, {method:'PATCH', body:JSON.stringify({deleted:true})})});
   }
   const kopen = keuze === 'kopen';
   if(prive)

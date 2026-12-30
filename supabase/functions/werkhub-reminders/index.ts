@@ -333,6 +333,15 @@ function volgendeInRitme(task) {
   return d;
 }
 
+// Zelfde als schuifHerinnering() in js/projecten.js: schuift evenveel dagen mee, op dezelfde kloktijd.
+function schuifHerinnering(task, nieuweDatum) {
+  if (!task.herinner_at) return {};
+  const dag = d => new Date(`${d}T12:00:00Z`).getTime();
+  const h = amsterdamParts(new Date(task.herinner_at));
+  const datum = new Date(dag(h.date) + dag(nieuweDatum) - dag(task.deadline || todayDate())).toISOString().slice(0, 10);
+  return { herinner_at: amsterdamMoment(datum, h.time).toISOString() };
+}
+
 const openKnop = tab => [{ text: "📲 Open WerkHub", url: `${APP_URL}?tab=${tab}` }];
 const zonderLink = text => text.split("\n").filter(line => !line.includes(APP_URL)).join("\n").trim();
 
@@ -444,7 +453,7 @@ async function handleCallback(tg, ownerId, cb) {
   const min = Math.min(Math.max(Number(minuten) || 15, 5), 240);
   if (!UUID.test(id || "")) return "Onbekende knop";
   if (soort === "k") {
-    const rows = await database(`work_tasks?id=eq.${id}&select=id,titel,status,herhaling,deadline,ritme_datum,team_id`);
+    const rows = await database(`work_tasks?id=eq.${id}&select=id,titel,status,herhaling,deadline,ritme_datum,team_id,herinner_at`);
     const task = rows[0];
     if (!task) return "Deze taak bestaat niet meer";
     if (task.team_id) return "Teamactie: vink hem af in WerkHub";
@@ -453,7 +462,7 @@ async function handleCallback(tg, ownerId, cb) {
     if (vast) {
       const volgende = volgendeInRitme(task);
       await database(`work_tasks?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
-        body: JSON.stringify({ deadline: volgende, ritme_datum: null, status: "backlog", updated_at: new Date().toISOString() }) });
+        body: JSON.stringify({ deadline: volgende, ritme_datum: null, ...schuifHerinnering(task, volgende), status: "backlog", updated_at: new Date().toISOString() }) });
       await editAfter(tg, cb.message, `✅ Gedaan om ${klok(new Date())}. Volgende keer ${dayLabel(volgende)}.`);
       return "Gedaan!";
     }
@@ -472,9 +481,12 @@ async function handleCallback(tg, ownerId, cb) {
   if (soort === "hw" || soort === "hp") {
     const tot = new Date(Date.now() + min * 60000);
     const open = soort === "hp" ? "nh_taken?klaar=is.false" : "work_tasks?status=neq.klaar";
-    const rows = await database(`${open}&id=eq.${id}`, { method: "PATCH",
-      body: JSON.stringify({ herinner_at: tot.toISOString() }) });
+    const rows = await database(`${open}&id=eq.${id}&select=id`);
     if (!rows.length) return "Deze taak is al klaar of bestaat niet meer";
+    // Een losse extra melding. Het gekozen moment op de taak blijft staan, anders schuift een
+    // vaste taak elke keer een kwartier op.
+    await database("work_reminder_jobs", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ user_id: ownerId, [soort === "hp" ? "nh_id" : "task_id"]: id, kind: "herinner_telegram", due_at: tot.toISOString() }) });
     await editAfter(tg, cb.message, `⏰ Ik meld me weer rond ${klok(tot)}`);
     return `Oké, rond ${klok(tot)}`;
   }
