@@ -84,6 +84,10 @@ await zet(a,`status='klaar'`);await roep('agenda');eis(!er().length,'vooraf klaa
  google='recht';await zet(w,`titel='Vijf'`);for(let i=0;i<7;i++){await vrij();await klok();}r=await rij(w);await q("select set_config('test.uid',$1,false)",[ik]);const st=async()=>(await q('select work_agenda_stand() s'))[0].s;eis(r.status==='mislukt'&&r.attempts>=5&&(await st()).mislukt===1,'na vijf keer zichtbaar');google='ok';r0=roepen;await klok();eis(roepen===r0,'nog niet, eerst rust');
  await roep('agenda-aan',{aan:false});await roep('agenda-aan',{aan:true});await klok();eis(er().some(x=>x.titel==='Vijf')&&(await st()).mislukt===0,'uit en aan probeert meteen');
  google='recht';await zet(w,`titel='Zes'`);for(let i=0;i<7;i++){await vrij();await klok();}google='ok';await vrij();await klok();eis(er().some(x=>x.titel==='Zes'),'gaat ook vanzelf weer goed');}
+// databasecontrole v60
+{const t=await taak({titel:'Lang weg'});google='plat';for(let i=0;i<6;i++){await vrij();await roep('agenda');}google='ok';await db.query(`update work_agenda_sync set attempts=5,last_error='agenda_geen_antwoord',available_at=now()+interval '3 hours' where task_id=$1`,[t]);await zet(t,`titel='Lang weg 2'`);await roep('agenda');await roep('agenda');
+ const [r]=await q(`select available_at between now() and now()+interval '3 minutes' kort from work_agenda_sync where task_id=$1`,[t]);eis(r.kort,'na wijziging hooguit 3 minuten wachten');
+ await db.query(`update work_agenda_sync set attempts=5,last_error=null,status='bezig' where task_id=$1`,[t]);const s=(await q('select work_agenda_stand() s'))[0].s;eis(s.mislukt===1&&s.fout==='agenda_geen_antwoord','altijd een uitleg bij mislukt');}
 // Checkie #99, #100, #102
 {await db.query('delete from work_tasks');await vrij();for(let i=0;i<3;i++)await roep('agenda');kal=[];
  const verleden=async(t)=>{const x=kal.find(x=>x.titel===t&&!x.weg);x.b=Date.now()-72e5;x.e=Date.now()-36e5;};

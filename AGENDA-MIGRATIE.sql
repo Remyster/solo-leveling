@@ -56,7 +56,7 @@ begin
   -- Vaste taak die al geweest is en nu op de volgende datum staat: de oude afspraak blijft als
   -- geschiedenis staan, de nieuwe datum krijgt een eigen afspraak.
   delete from public.work_agenda_sync r using pg_temp._gewenst g
-  where r.user_id = p_user_id and g.task_id = r.task_id and g.vast and greatest(r.moment, r.poging_moment) <= now() and g.moment <> r.moment
+  where r.user_id = p_user_id and g.task_id = r.task_id and g.vast and greatest(r.moment, r.poging_moment) <= now() and g.moment <> greatest(r.moment, r.poging_moment)
     and not (r.status = 'bezig' and r.available_at > now());
   -- Taak klaar, weg of zonder tijd: wat al geweest is blijft staan, wat nooit verstuurd is hoeft niet weg.
   delete from public.work_agenda_sync r
@@ -68,10 +68,10 @@ begin
   on conflict (task_id) do nothing;
 
   -- Iets anders dan de vorige poging? Dan weer vanaf nul proberen.
-  -- Gaf Google net geen antwoord, dan kan die opdracht nog lopen: eerst de wachttijd uitzitten.
+  -- Gaf Google net geen antwoord, dan kan die opdracht nog lopen: eerst even wachten (hooguit 3 minuten).
   update public.work_agenda_sync r set attempts = 0, status = 'wacht',
     last_error = case when r.last_error = 'agenda_geen_antwoord' and r.available_at > now() then r.last_error end,
-    available_at = case when r.last_error = 'agenda_geen_antwoord' then greatest(r.available_at, now()) else now() end
+    available_at = case when r.last_error = 'agenda_geen_antwoord' then greatest(least(r.available_at, now() + interval '3 minutes'), now()) else now() end
   from (select r2.id, coalesce(g.hash, 'weg') as doel from public.work_agenda_sync r2 left join pg_temp._gewenst g on g.task_id = r2.task_id) d
   where d.id = r.id and r.user_id = p_user_id and r.hash is distinct from d.doel and r.poging_hash is distinct from d.doel
     and not (r.status = 'bezig' and r.available_at > now());
@@ -149,7 +149,9 @@ as $function$
     'staat', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status = 'ok'),
     'wacht', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status <> 'ok' and r.attempts < 5),
     'mislukt', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status <> 'ok' and r.attempts >= 5),
-    'fout', (select r.last_error from public.work_agenda_sync r where r.user_id = auth.uid() and r.last_error is not null order by r.available_at desc limit 1))
+    'fout', (select coalesce(r.last_error, 'agenda_geen_antwoord') from public.work_agenda_sync r
+      where r.user_id = auth.uid() and r.status <> 'ok' and (r.attempts >= 5 or r.last_error is not null)
+      order by (r.attempts >= 5) desc, r.available_at desc limit 1))
 $function$;
 revoke all on function public.work_agenda_stand() from public, anon;
 grant execute on function public.work_agenda_stand() to authenticated;
