@@ -233,6 +233,73 @@ async function sendPush(userId, job) {
   if (retry || !delivered) throw new HttpError(503, "push_delivery_failed");
 }
 
+// ============ OUTLOOK (v57) ============
+// Een taak met begintijd gaat via een Google Apps Script (mailt vanaf Remy's Gmail) naar de
+// Power Automate-stroom die er een blok in Outlook van maakt. Nooit via Resend.
+const plusUur = (datum, tijd) => {
+  const d = new Date(`${datum}T${tijd}:00Z`);
+  d.setUTCHours(d.getUTCHours() + 1);
+  return d.toISOString().slice(0, 16).replace("T", " ");
+};
+// Kloktijden zijn Nederlandse tijd en gaan ongewijzigd mee. Pure functie, ook getest in Node.
+function outlookInhoud(task) {
+  const begin = hhmm(task.begin_tijd), eind = hhmm(task.eind_tijd);
+  const eigen = String(task.outlook_naam || "").replace(/[|\s]+/g, " ").trim().slice(0, 60).trim();
+  const kaal = !!task.team_id || !eigen || eigen.toLowerCase() === "bezet";
+  // Een toegevoegde werkmail staat onderaan de notitie, vanaf deze regel (mailNotitieBlok in js/mail.js).
+  const notitie = String(task.notitie || "").split(/^📧 Mail van /m)[0].trim();
+  return {
+    naam: kaal ? "Bezet" : eigen,
+    beschrijving: kaal ? "" : [short(task.titel, 200), task.waar ? `Waar: ${short(task.waar, 200)}` : "", notitie]
+      .filter(Boolean).join("\n").slice(0, 1000),
+    begin: `${task.deadline} ${begin}`,
+    eind: eind > begin ? `${task.deadline} ${eind}` : plusUur(task.deadline, begin),
+  };
+}
+
+async function outlookScript(inhoud) {
+  const url = required("OUTLOOK_SCRIPT_URL"), sleutel = required("OUTLOOK_SCRIPT_KEY");
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) throw new HttpError(503, "outlook_url_ongeldig");
+  let data = null;
+  try {
+    // Apps Script leest geen headers: de sleutel gaat in de body. Het antwoord komt via een omleiding.
+    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...inhoud, sleutel }), signal: AbortSignal.timeout(25_000) });
+    data = JSON.parse(await response.text());
+  } catch { throw new HttpError(503, "outlook_geen_antwoord"); }
+  // Ook bij een fout geeft Google vaak 200: alleen ok:true telt.
+  if (data?.ok !== true) throw new HttpError(503, `outlook_${/^[a-z_]{1,40}$/.test(data?.fout || "") ? data.fout : "geweigerd"}`);
+}
+
+async function deliverOutlook(taskId = null) {
+  const jobs = await database("rpc/work_claim_outlook", { method: "POST",
+    body: JSON.stringify({ p_user_id: required("REMINDER_OWNER_ID"), p_task_id: taskId }) });
+  let sent = 0, failed = 0;
+  for (const job of jobs) {
+    let stand;
+    try {
+      const rows = await database(`work_tasks?id=eq.${job.task_id}&select=titel,waar,notitie,deadline,begin_tijd,eind_tijd,team_id,status,outlook_blok,outlook_naam`);
+      const task = rows[0], moment = new Date(job.due_at).getTime();
+      // Vlak voor versturen nog eens kijken: intussen kan hij verzet, klaar of begonnen zijn.
+      const klopt = task && task.outlook_blok && task.status !== "klaar" && task.deadline && task.begin_tijd &&
+        moment > Date.now() && amsterdamMoment(task.deadline, task.begin_tijd).getTime() === moment;
+      if (!klopt) stand = { status: "cancelled" };
+      else {
+        await outlookScript({ id: job.id, ...outlookInhoud(task) });
+        stand = { status: "sent", sent_at: new Date().toISOString(), last_error: null };
+        sent++;
+      }
+    } catch (error) {
+      failed++;
+      const code = error instanceof HttpError ? error.message : "delivery_failed";
+      // "onzeker" niet herhalen: dat zou een tweede blok kunnen geven.
+      stand = { status: code === "outlook_onzeker" || job.attempts >= 5 ? "failed" : "pending", last_error: code };
+    }
+    await database(`work_reminder_jobs?id=eq.${job.id}`, { method: "PATCH", body: JSON.stringify(stand) });
+  }
+  return { sent, failed };
+}
+
 async function deliverJobs() {
   const userId = required("REMINDER_OWNER_ID");
   const jobs = await database("rpc/work_claim_reminders", {
@@ -240,6 +307,11 @@ async function deliverJobs() {
   });
   let sent = 0, failed = 0;
   for (const job of jobs) {
+    // Een Outlook-blok waarvan de begintijd voorbij is, komt hier ook langs. Nooit mailen via Resend.
+    if (job.kind === "outlook_blok") {
+      await database(`work_reminder_jobs?id=eq.${job.id}`, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) });
+      continue;
+    }
     try {
       if (job.kind.endsWith("_push")) await sendPush(userId, job);
       else if (job.kind.endsWith("_telegram")) await sendTelegramJob(userId, job);
@@ -571,7 +643,12 @@ Deno.serve(async request => {
       if (request.method !== "POST") throw new HttpError(405, "method_not_allowed");
       if (request.headers.get("x-reminder-secret") !== required("REMINDER_CRON_SECRET"))
         throw new HttpError(401, "scheduler_only");
-      return json({ reminder: await deliverJobs() });
+      const reminder = await deliverJobs();
+      // Los van de herinneringen: ontbreekt de Outlook-migratie, dan gaan die gewoon door.
+      let outlook = null;
+      try { outlook = await deliverOutlook(); }
+      catch (error) { console.error("werkhub-outlook", error instanceof HttpError ? error.message : "failed"); }
+      return json({ reminder, outlook });
     }
     const user = await authenticate(request);
     if (action === "status" && request.method === "GET") {
@@ -597,6 +674,19 @@ Deno.serve(async request => {
     catch { throw new HttpError(400, "invalid_json"); }
     if (!body || typeof body !== "object" || Array.isArray(body))
       throw new HttpError(400, "invalid_body");
+    if (action === "outlook") {
+      if (body.taak !== undefined && !UUID.test(String(body.taak))) throw new HttpError(400, "invalid_task");
+      return json(await deliverOutlook(body.taak || null));
+    }
+    if (action === "outlook-aan") {
+      if (typeof body.aan !== "boolean") throw new HttpError(400, "invalid_settings");
+      if (body.aan) await outlookScript({ proef: true }); // controleert adres en sleutel, stuurt geen mail
+      await database("work_reminder_settings?on_conflict=user_id", {
+        method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ user_id: user.id, outlook_aan: body.aan }),
+      });
+      return json({ aan: body.aan });
+    }
     if (action === "settings") {
       const reminderKeys = ["daily_email", "task_email", "task_push", "task_telegram", "daily_telegram"];
       for (const key of reminderKeys) {

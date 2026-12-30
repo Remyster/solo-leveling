@@ -129,9 +129,11 @@ async function zetWeg(inv){
     const rest = keuze === 'subtaak';
     const body = {project:'pwn', titel, waar:inv.waar||'', wie:inv.wie||'', status:'backlog', taaktype: rest ? 'subtaak' : 'taak',
       prioriteit: rest ? null : keuze, deadline: rest ? null : inv.datum || null, notitie: tekst !== titel ? tekst : '',
-      bijlage_url: inv.foto_url || '', updated_at: new Date().toISOString(), ...herinner};
+      bijlage_url: inv.foto_url || '', updated_at: new Date().toISOString(), ...herinner, ...(rest ? {} : outlookNieuw())};
     if(!rest && inv.datum && inv.tijd){ body.begin_tijd = inv.tijd; body.eind_tijd = inv.eind || null; }
-    return uit('work_tasks', await maakRij('work_tasks', body), label, {detail:wanneer});
+    const rij = await maakRij('work_tasks', body);
+    if(body.begin_tijd) outlookStraks(); // na de Ongedaan-tijd, anders staat er een blok van iets dat weg is
+    return uit('work_tasks', rij, label, {detail:wanneer});
   }
   if(keuze === 'notitie' && prive)
     return uit('notities', await maakRij('notities', {tekst, foto_url:inv.foto_url||null, prive:false}), label, {detail:'in NotitieHub'});

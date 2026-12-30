@@ -21,7 +21,8 @@ async function loadTaken(){
     werk ? haal('work_tasks?project=eq.pwn&status=neq.klaar&order=deadline.asc.nullslast', 'Werktaken') : [],
     werk ? haal('work_items?gesorteerd=eq.false&categorie=neq.kopen&order=created_at.desc', 'Nog te sorteren') : [],
     prive ? haal('nh_taken?klaar=eq.false&order=datum.asc.nullslast,volgorde,created_at&limit=500', 'Privétaken') : [],
-    prive ? haal('brain_dumps?status=neq.klaar&or=(categorie.is.null,categorie.eq.kopen)&select=id,tekst,foto_url,categorie,created_at&order=created_at.desc&limit=200', 'Privé-dump') : []
+    prive ? haal('brain_dumps?status=neq.klaar&or=(categorie.is.null,categorie.eq.kopen)&select=id,tekst,foto_url,categorie,created_at&order=created_at.desc&limit=200', 'Privé-dump') : [],
+    laadOutlook()
   ]);
   if(nr !== laadNr) return; // intussen opnieuw geladen of van schakelaar gewisseld
   takenOpId = Object.fromEntries(taken.map(t=>[t.id, t]));
@@ -42,7 +43,7 @@ function bakVan(t){
 }
 function alleRegels(){
   const werk = taakData.werk.map(t=>({bron:'werk', id:t.id, titel:t.titel, bak:bakVan(t), datum:t.deadline || (t.taaktype==='subtaak' ? t.belangrijk_vanaf : '') || '',
-    tijd:(t.begin_tijd||'').slice(0,5), vast:isVasteTaak(t), herhaling:t.herhaling, wie:t.wie, mail:!!t.mails?.length, herinner:t.herinner_at}));
+    tijd:(t.begin_tijd||'').slice(0,5), vast:isVasteTaak(t), herhaling:t.herhaling, wie:t.wie, mail:!!t.mails?.length, herinner:t.herinner_at, outlookFout:outlookMislukt(t)}));
   const prive = taakData.prive.map(t=>({bron:'prive', id:t.id, titel:t.titel, bak:t.prioriteit || 'gepland', datum:t.datum||'', tijd:(t.tijd||'').slice(0,5), herinner:t.herinner_at}));
   return [...werk, ...prive].sort((a,b)=>(a.datum||'9999').localeCompare(b.datum||'9999') || (a.tijd||'99').localeCompare(b.tijd||'99'));
 }
@@ -54,6 +55,7 @@ function regelHtml(r, metDatum){
   if(r.vast) meta.push('🔁');
   if(r.bak === 'wacht' && r.wie) meta.push(r.wie);
   if(r.mail) meta.push('📧');
+  if(r.outlookFout) meta.push('⚠️ Outlook');
   if(r.herinner && new Date(r.herinner) > new Date()) meta.push(herinnerTekst(r.herinner));
   if(r.tijd) meta.push(r.tijd);
   if(r.bron === 'prive' && takenSoort === 'alles') meta.push('🏠');

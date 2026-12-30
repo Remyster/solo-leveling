@@ -115,6 +115,7 @@ function kiesVast(titel, uitleg, opties){
 
 async function patchTaak(id, body){
   await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify({...body, updated_at:new Date().toISOString()})});
+  outlookStraks(); // een nieuwe datum van een vaste taak is een nieuw blok
 }
 // Een herinnering van een vaste taak schuift evenveel dagen mee als de taak zelf.
 function schuifHerinnering(t, nieuweDatum){
@@ -372,6 +373,7 @@ async function leesHerinnering(oud){
 }
 
 async function openTaskSheet(id, {metMail=false}={}){
+  if(!metMail) await laadOutlook(); // bij een mail moet het kiesvenster meteen open, iOS wacht niet
   let t = {titel:'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', taaktype:'taak', herhaling:'eenmalig', mails:[]};
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
@@ -382,6 +384,7 @@ async function openTaskSheet(id, {metMail=false}={}){
     <h2>${id ? 'Taak' : 'Nieuwe taak'}</h2>
     <div class="field"><label for="fTitel">Wat</label><input type="text" id="fTitel" value="${escapeHtml(t.titel)}"></div>
     ${wanneerVelden(t.deadline || (t.taaktype==='subtaak' ? t.belangrijk_vanaf : ''), t.begin_tijd, t.eind_tijd || '')}
+    ${outlookVeld(t, !id)}
     ${plekVeld(plek)}
     <p class="hintje hidden" id="vastUitleg">🔁 Vaste taak: staat bij Vast en komt op de dag zelf vanzelf bij Doen.</p>
     ${id && isVasteTaak(t) ? `<button class="btn ghost" id="btnDezeKeerGedaan" style="width:100%;margin-bottom:12px">✓ Deze keer gedaan</button>` : ''}
@@ -409,7 +412,7 @@ async function openTaskSheet(id, {metMail=false}={}){
       <button class="btn primary" id="btnSaveTask">Opslaan</button>
     </div>`);
   pickStatus(t.status==='bezig' ? 'backlog' : t.status);
-  const plekNu = koppelPlek(plek, id);
+  const plekNu = koppelPlek(plek, id), outlookNu = koppelOutlook(t);
   const herhaling = document.getElementById('fHerhaling');
   const toonVast = ()=>{
     const vast = herhaling.value !== 'eenmalig';
@@ -504,13 +507,14 @@ async function openTaskSheet(id, {metMail=false}={}){
       status:window._taskStatus, herhaling:herhaling.value, deadline:w.datum, begin_tijd:w.begin, eind_tijd:w.eind,
       taaktype: !vast && p==='rest' ? 'subtaak' : 'taak',
       prioriteit: vast ? (t.prioriteit==='delegeren' ? 'urgent' : t.prioriteit || null) : {doen:'urgent', gepland:'belangrijk', rest:null}[p],
-      updated_at:new Date().toISOString()
+      ...outlookNu(), updated_at:new Date().toISOString()
     };
     if(!payload.titel){ toast('Vul iets in bij "Wat"'); return; }
     if(t.belangrijk_vanaf) payload.belangrijk_vanaf = null; // oude subtaakdatum staat nu gewoon bij Wanneer
     // Datum met de hand aangepast? Dan is dat de nieuwe ritmedag.
     if(id && t.ritme_datum && payload.deadline !== (t.deadline||null)) payload.ritme_datum = null;
     btn.disabled = true;
+    let opgeslagen = id;
     try{
       Object.assign(payload, await leesHerinnering(t.herinner_at));
       const bestand = document.getElementById('fBijlage').files[0];
@@ -526,10 +530,12 @@ async function openTaskSheet(id, {metMail=false}={}){
       if(id){
         const rows = await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify(payload)});
         if(!rows?.length) throw new Error('deze taak bestaat niet meer');
-      }else await maakRij('work_tasks', payload);
+      }else opgeslagen = (await maakRij('work_tasks', payload)).id;
     }catch(error){ toast('Opslaan mislukt: ' + (error.message || 'onbekende fout')); btn.disabled = false; return; }
     planBron = null;
-    closeSheet(); toast('Opgeslagen'); loadTaken();
+    const verzet = outlookVerstuurd(id) && (payload.deadline !== (t.deadline||null) || payload.begin_tijd !== ((t.begin_tijd||'').slice(0,5)||null));
+    closeSheet(); toast(verzet ? 'Opgeslagen. Haal het oude blok zelf weg in Outlook.' : 'Opgeslagen'); loadTaken();
+    if(payload.outlook_blok && w.begin) outlookSein(opgeslagen);
   });
 }
 
@@ -579,5 +585,8 @@ async function wisTaak(tabel, t, knop){
   }catch(error){ toast('Verwijderen mislukt: '+error.message); knop.disabled = false; return; }
   planBron = null;
   closeSheet(); loadTaken();
-  toastActie('🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
+  // Stond het blok al in Outlook, dan zet Ongedaan het niet nog een keer klaar.
+  const inOutlook = tabel === 'work_tasks' && outlookVerstuurd(t.id);
+  if(inOutlook) t = {...t, outlook_blok:false};
+  toastActie(inOutlook ? '🗑 Verwijderd. Haal het blok zelf weg in Outlook.' : '🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
 }
