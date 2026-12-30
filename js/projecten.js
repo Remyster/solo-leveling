@@ -98,6 +98,7 @@ const datumLang = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL',
 
 // Kleine keuze in een sheet: geeft de gekozen waarde terug, of null bij annuleren.
 function kiesVast(titel, uitleg, opties){
+  document.getElementById('toast').classList.remove('show'); // een oude melding mag niet over de keuzes liggen
   return new Promise(resolve=>{
     openSheet(`
       <button class="closex" onclick="closeSheet()">✕</button>
@@ -143,8 +144,9 @@ async function vasteTaakGedaan(t){
     ]);
     if(!volgende) return false;
   }
+  const oudBlok = outlookOud(t);
   await patchTaak(t.id, {deadline:volgende, ritme_datum:null, status:'backlog', ...schuifHerinnering(t, volgende)});
-  toastActie(`✓ Gedaan, volgende keer ${datumLang(volgende)}`, 'Ongedaan', terugdraaien(t));
+  toastActie(`✓ Gedaan, volgende keer ${datumLang(volgende)}${oudBlok}`, 'Ongedaan', terugdraaien(t));
   return true;
 }
 
@@ -152,11 +154,12 @@ async function vasteTaakGedaan(t){
 async function verzetVast(id, wat, knop){
   const t = takenOpId[id];
   if(!t) return;
+  const oudBlok = outlookOud(t);
   try{
     if(wat === 'overslaan'){
       const nieuw = volgendeInRitme(t);
       await patchTaak(id, {deadline:nieuw, ritme_datum:null, ...schuifHerinnering(t, nieuw)});
-      toastActie(`⏭ Overgeslagen, volgende keer ${datumLang(nieuw)}`, 'Ongedaan', terugdraaien(t));
+      toastActie(`⏭ Overgeslagen, volgende keer ${datumLang(nieuw)}${oudBlok}`, 'Ongedaan', terugdraaien(t));
     } else {
       const nieuw = plusDagen(Number(wat));
       let eenmalig = true;
@@ -170,7 +173,7 @@ async function verzetVast(id, wat, knop){
         eenmalig = keuze === 'eenmalig';
       }
       await patchTaak(id, {deadline:nieuw, ritme_datum: eenmalig ? ritmeDag(t) : null, ...schuifHerinnering(t, nieuw)});
-      toastActie(`⏩ ${eenmalig ? 'Deze keer' : 'Voortaan'} ${datumLang(nieuw)}`, 'Ongedaan', terugdraaien(t));
+      toastActie(`⏩ ${eenmalig ? 'Deze keer' : 'Voortaan'} ${datumLang(nieuw)}${oudBlok}`, 'Ongedaan', terugdraaien(t));
     }
     loadProjecten();
   }catch(error){
@@ -373,7 +376,6 @@ async function leesHerinnering(oud){
 }
 
 async function openTaskSheet(id, {metMail=false}={}){
-  if(!metMail) await laadOutlook(); // bij een mail moet het kiesvenster meteen open, iOS wacht niet
   let t = {titel:'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', taaktype:'taak', herhaling:'eenmalig', mails:[]};
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
@@ -384,7 +386,7 @@ async function openTaskSheet(id, {metMail=false}={}){
     <h2>${id ? 'Taak' : 'Nieuwe taak'}</h2>
     <div class="field"><label for="fTitel">Wat</label><input type="text" id="fTitel" value="${escapeHtml(t.titel)}"></div>
     ${wanneerVelden(t.deadline || (t.taaktype==='subtaak' ? t.belangrijk_vanaf : ''), t.begin_tijd, t.eind_tijd || '')}
-    ${outlookVeld(t, !id)}
+    <div id="outlookPlek">${outlookVeld(t, !id)}</div>
     ${plekVeld(plek)}
     <p class="hintje hidden" id="vastUitleg">🔁 Vaste taak: staat bij Vast en komt op de dag zelf vanzelf bij Doen.</p>
     ${id && isVasteTaak(t) ? `<button class="btn ghost" id="btnDezeKeerGedaan" style="width:100%;margin-bottom:12px">✓ Deze keer gedaan</button>` : ''}
@@ -412,7 +414,7 @@ async function openTaskSheet(id, {metMail=false}={}){
       <button class="btn primary" id="btnSaveTask">Opslaan</button>
     </div>`);
   pickStatus(t.status==='bezig' ? 'backlog' : t.status);
-  const plekNu = koppelPlek(plek, id), outlookNu = koppelOutlook(t);
+  const plekNu = koppelPlek(plek, id), outlookNu = koppelOutlookVeld(t, !id);
   const herhaling = document.getElementById('fHerhaling');
   const toonVast = ()=>{
     const vast = herhaling.value !== 'eenmalig';

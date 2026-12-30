@@ -21,8 +21,7 @@ async function loadTaken(){
     werk ? haal('work_tasks?project=eq.pwn&status=neq.klaar&order=deadline.asc.nullslast', 'Werktaken') : [],
     werk ? haal('work_items?gesorteerd=eq.false&categorie=neq.kopen&order=created_at.desc', 'Nog te sorteren') : [],
     prive ? haal('nh_taken?klaar=eq.false&order=datum.asc.nullslast,volgorde,created_at&limit=500', 'Privétaken') : [],
-    prive ? haal('brain_dumps?status=neq.klaar&or=(categorie.is.null,categorie.eq.kopen)&select=id,tekst,foto_url,categorie,created_at&order=created_at.desc&limit=200', 'Privé-dump') : [],
-    laadOutlook()
+    prive ? haal('brain_dumps?status=neq.klaar&or=(categorie.is.null,categorie.eq.kopen)&select=id,tekst,foto_url,categorie,created_at&order=created_at.desc&limit=200', 'Privé-dump') : []
   ]);
   if(nr !== laadNr) return; // intussen opnieuw geladen of van schakelaar gewisseld
   takenOpId = Object.fromEntries(taken.map(t=>[t.id, t]));
@@ -31,6 +30,7 @@ async function loadTaken(){
     sorteren:[...items.map(x=>({...x, bron:'werk'})), ...dumps.filter(x=>x.categorie !== 'kopen').map(x=>({...x, bron:'prive'}))],
     kopen: dumps.filter(x=>x.categorie === 'kopen')};
   tekenTaken();
+  laadOutlook().then(outlookTeken);
 }
 function loadProjecten(){ return loadTaken(); } // naam die taakscherm en Ongedaan gebruiken
 

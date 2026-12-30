@@ -344,3 +344,4 @@ details.meer > summary::after{content:'▾'; margin-left:6px;}
 .outlook-vink,.field .outlook-vink{ display:flex; align-items:center; gap:10px; min-height:44px; margin:0; font-size:15px; }
 .outlook-vink input[type=checkbox]{ width:22px; height:22px; flex:none; margin:0; }
 .outlook select,.outlook input[type=text]{ margin-bottom:6px; }
+#toast{ width:max-content; max-width:min(92vw,420px); }

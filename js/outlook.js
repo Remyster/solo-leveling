@@ -3,16 +3,23 @@
 // een seintje. Is de database nog niet bijgewerkt of staat de schakelaar uit, dan is hier niets van te zien.
 const OUTLOOK_NAMEN = ['Bezet','Monstername','Meting','Overleg','Onderhoud'];
 const OUTLOOK_WACHT = 35000; // langer dan de Ongedaan-balk (20 s) en de 30 s van de database
-let outlookStand = null;     // {aan, blokken}, of null zolang het niet bestaat of onbekend is
+// Niets in de app wacht hierop: we tonen de laatst bekende stand en verversen die als er antwoord is.
+const OUTLOOK_KEY = 'werkhubOutlookAan';
+let outlookStand = null;      // {aan, blokken, oud}, of null zolang het niet bestaat of onbekend is
+try{ if(localStorage.getItem(OUTLOOK_KEY) === '1') outlookStand = {aan:true, blokken:[], oud:true}; }catch(e){ /* alleen gemak */ }
 let outlookOntbreekt = false; // database nog niet bijgewerkt: dan pas bij opnieuw openen weer vragen
 
 async function laadOutlook(toch){
   if(outlookOntbreekt && !toch) return null;
   try{
-    const s = await sb('rpc/work_outlook_stand', {method:'POST', body:'{}'});
+    const s = await sb('rpc/work_outlook_stand', {method:'POST', body:'{}', signal:AbortSignal.timeout(4000)});
     outlookStand = s && typeof s.aan === 'boolean' ? {aan:s.aan, blokken:Array.isArray(s.blokken) ? s.blokken : []} : null;
-      outlookOntbreekt = false;
-  }catch(error){ if(/could not find|does not exist|schema cache/i.test(error.message)){ outlookStand = null; outlookOntbreekt = true; } }
+    outlookOntbreekt = false;
+  }catch(error){
+    if(!/could not find|does not exist|schema cache/i.test(error.message)) return outlookStand; // traag of offline: oude stand houden
+    outlookStand = null; outlookOntbreekt = true;
+  }
+  try{ localStorage.setItem(OUTLOOK_KEY, outlookStand?.aan ? '1' : '0'); }catch(e){ /* alleen gemak */ }
   return outlookStand;
 }
 const outlookAan = ()=> !!outlookStand?.aan;
@@ -21,6 +28,9 @@ const outlookMoment = t => t.deadline && t.begin_tijd ? new Date(`${t.deadline}T
 const outlookBlok = t => outlookStand?.blokken.find(b=>b.taak === t.id && new Date(b.voor).getTime() === outlookMoment(t));
 const outlookVerstuurd = id => !!outlookStand?.blokken.some(b=>b.taak === id && b.status === 'sent');
 
+// Staat er nog een blok in je agenda op het oude, nog komende moment?
+const outlookOud = t => outlookBlok(t)?.status === 'sent' && outlookMoment(t) > Date.now() ? '. Haal het oude blok zelf weg in Outlook' : '';
+
 function outlookTekst(t){
   if(!t.id || !outlookAan() || !t.outlook_blok) return '';
   const b = outlookBlok(t);
@@ -28,14 +38,19 @@ function outlookTekst(t){
   if(b?.status === 'failed') return b.fout === 'outlook_onzeker'
     ? '⚠️ Niet zeker of de mail verstuurd is. Kijk in Outlook of het blok er staat.'
     : '⚠️ Mislukt. Zet het blok zelf in Outlook.';
-  if(!outlookMoment(t) || outlookMoment(t) <= Date.now()) return '';
+  if(outlookStand.oud || !outlookMoment(t) || outlookMoment(t) <= Date.now()) return '';
   return b?.fout ? '⏳ Versturen lukte nog niet, wordt opnieuw geprobeerd' : '⏳ Wacht op versturen';
 }
 const outlookMislukt = t => outlookAan() && t.outlook_blok && outlookBlok(t)?.status === 'failed';
 
+function outlookRegel(t){
+  const status = outlookTekst(t);
+  return (status ? `<p class="hintje" role="status">${escapeHtml(status)}</p>` : '')
+    + (t.id && outlookVerstuurd(t.id) ? '<p class="hintje">Verzet? Haal het oude blok zelf weg in Outlook. Zet je hem terug op een tijd die al verstuurd was, dan komt er geen nieuw blok.</p>' : '');
+}
 function outlookVeld(t, isNieuw){
   if(!outlookAan()) return '';
-  const naam = t.outlook_naam || 'Bezet', eigen = !OUTLOOK_NAMEN.includes(naam), status = outlookTekst(t);
+  const naam = t.outlook_naam || 'Bezet', eigen = !OUTLOOK_NAMEN.includes(naam);
   return `<div class="field outlook" id="outlookVeld">
     <label class="outlook-vink"><input type="checkbox" id="fOutlook" ${isNieuw || t.outlook_blok ? 'checked' : ''}> Blokkeer in Outlook</label>
     <div id="outlookKeuze">
@@ -43,9 +58,21 @@ function outlookVeld(t, isNieuw){
       <input type="text" id="fOutlookEigen" maxlength="60" aria-label="Eigen naam van het blok" placeholder="Naam van het blok" value="${eigen ? escapeHtml(naam) : ''}">
       <p class="hintje" id="outlookUitleg"></p>
     </div>
-    ${status ? `<p class="hintje" role="status">${escapeHtml(status)}</p>` : ''}
-    ${t.id && outlookVerstuurd(t.id) ? '<p class="hintje">Verzet? Haal het oude blok zelf weg in Outlook.</p>' : ''}
+    <div id="outlookStandRegel">${outlookRegel(t)}</div>
   </div>`;
+}
+// Zet het veld in het taakscherm en ververst het zodra de server antwoordt.
+function koppelOutlookVeld(t, isNieuw){
+  const plek = document.getElementById('outlookPlek');
+  let waarden = koppelOutlook(t);
+  laadOutlook().then(()=>{
+    if(!plek.isConnected) return;
+    const regel = document.getElementById('outlookStandRegel');
+    if(!outlookAan()){ plek.innerHTML = ''; waarden = ()=>({}); }
+    else if(regel) regel.innerHTML = outlookRegel(t);
+    else { plek.innerHTML = outlookVeld(t, isNieuw); waarden = koppelOutlook(t); }
+  });
+  return ()=>waarden();
 }
 function koppelOutlook(t){
   const vink = document.getElementById('fOutlook');
@@ -77,6 +104,9 @@ async function outlookSein(taakId){
   try{ await reminderApi('outlook', taakId ? {taak:taakId} : {}); }
   catch(error){ console.warn('Outlook-seintje', error.message); }
   await laadOutlook();
+  outlookTeken();
+}
+function outlookTeken(){
   if(document.getElementById('tab-taken') && !document.getElementById('tab-taken').classList.contains('hidden')) tekenTaken();
 }
 function outlookStraks(){ if(!outlookAan()) return; clearTimeout(outlookTimer); outlookTimer = setTimeout(()=>outlookSein(), OUTLOOK_WACHT); }
