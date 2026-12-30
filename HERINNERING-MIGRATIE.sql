@@ -3,6 +3,8 @@
 -- Volgorde: 1. dit bestand  2. edge function werkhub-reminders  3. edge function werkhub-agenda  4. de app.
 -- Moet vóór de nieuwe app: zonder deze kolom mislukt opslaan mét herinnering.
 
+-- Niet opnieuw uitvoeren na OUTLOOK-MIGRATIE.sql (v57): dan verdwijnt de Outlook-soort uit de wachtrij.
+
 begin;
 
 -- 1. Het moment staat op de taak zelf. De bestaande RLS (eigenaar_only) geldt vanzelf ook voor deze kolom.

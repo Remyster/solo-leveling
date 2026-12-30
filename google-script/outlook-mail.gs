@@ -28,7 +28,8 @@ function verwerk(v) {
   var slot = LockService.getScriptLock();
   if (!slot.tryLock(10000)) return { ok: false, fout: 'bezig' };
   try {
-    var kenmerk = 'blok_' + v.id, eerder = props.getProperty(kenmerk);
+    // Eén mail per taak per begintijd.
+    var kenmerk = 'blok_' + v.id + '_' + v.begin.replace(/\D/g, ''), eerder = props.getProperty(kenmerk);
     if (eerder && eerder.indexOf('klaar') === 0) return { ok: true, dubbel: true };
     // Een vorige keer is hij midden in het versturen gestopt. Niet gokken: liever geen dan twee.
     if (eerder) return { ok: false, fout: 'onzeker' };

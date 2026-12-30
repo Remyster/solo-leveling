@@ -278,14 +278,17 @@ async function deliverOutlook(taskId = null) {
   for (const job of jobs) {
     let stand;
     try {
-      const rows = await database(`work_tasks?id=eq.${job.task_id}&select=titel,waar,notitie,deadline,begin_tijd,eind_tijd,team_id,status,outlook_blok,outlook_naam`);
+      const rows = await database(`work_tasks?id=eq.${job.task_id}&select=project,titel,waar,notitie,deadline,begin_tijd,eind_tijd,team_id,status,outlook_blok,outlook_naam`);
+      const settings = await database(`work_reminder_settings?user_id=eq.${job.user_id}&select=outlook_aan`);
       const task = rows[0], moment = new Date(job.due_at).getTime();
       // Vlak voor versturen nog eens kijken: intussen kan hij verzet, klaar of begonnen zijn.
-      const klopt = task && task.outlook_blok && task.status !== "klaar" && task.deadline && task.begin_tijd &&
+      const klopt = settings[0]?.outlook_aan && task && task.project === "pwn" && task.outlook_blok && task.status !== "klaar" && task.deadline && task.begin_tijd &&
         moment > Date.now() && amsterdamMoment(task.deadline, task.begin_tijd).getTime() === moment;
       if (!klopt) stand = { status: "cancelled" };
       else {
-        await outlookScript({ id: job.id, ...outlookInhoud(task) });
+        // Nummer van de taak, niet van de opdracht: na verwijderen en Ongedaan is de opdracht nieuw,
+        // maar taak plus begintijd blijven gelijk. Zo weigert het script een tweede blok.
+        await outlookScript({ id: job.task_id, ...outlookInhoud(task) });
         stand = { status: "sent", sent_at: new Date().toISOString(), last_error: null };
         sent++;
       }
@@ -295,7 +298,10 @@ async function deliverOutlook(taskId = null) {
       // "onzeker" niet herhalen: dat zou een tweede blok kunnen geven.
       stand = { status: code === "outlook_onzeker" || job.attempts >= 5 ? "failed" : "pending", last_error: code };
     }
-    await database(`work_reminder_jobs?id=eq.${job.id}`, { method: "PATCH", body: JSON.stringify(stand) });
+    // Intussen geannuleerd of teruggedraaid? Dan mag alleen "verstuurd" dat nog overschrijven.
+    const alleenBezig = stand.status === "sent" ? "" : "&status=eq.sending";
+    try { await database(`work_reminder_jobs?id=eq.${job.id}${alleenBezig}`, { method: "PATCH", body: JSON.stringify(stand) }); }
+    catch { console.error("werkhub-outlook", "stand_niet_bewaard"); } // volgende ronde antwoordt het script "dubbel"
   }
   return { sent, failed };
 }
@@ -309,7 +315,8 @@ async function deliverJobs() {
   for (const job of jobs) {
     // Een Outlook-blok waarvan de begintijd voorbij is, komt hier ook langs. Nooit mailen via Resend.
     if (job.kind === "outlook_blok") {
-      await database(`work_reminder_jobs?id=eq.${job.id}`, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) });
+      try { await database(`work_reminder_jobs?id=eq.${job.id}`, { method: "PATCH", body: JSON.stringify({ status: "cancelled" }) }); }
+      catch { console.error("werkhub-outlook", "annuleren_mislukt"); }
       continue;
     }
     try {

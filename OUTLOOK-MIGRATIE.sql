@@ -3,6 +3,11 @@
 --   HERINNERING-MIGRATIE.sql (v56) > dit bestand > werkhub-reminders (verify_jwt UIT) > de app.
 -- De bestaande functies work_claim_reminders en work_claim_task_reminders blijven zoals ze zijn.
 begin;
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public'
+    and table_name = 'work_reminder_jobs' and column_name = 'nh_id')
+  then raise exception 'Voer eerst HERINNERING-MIGRATIE.sql (v56) uit'; end if;
+end $$;
 
 -- 1. Bestaande taken staan uit; de app zet nieuwe taken zelf aan.
 alter table public.work_tasks add column if not exists outlook_blok boolean not null default false;
@@ -25,6 +30,8 @@ language plpgsql security definer set search_path to 'public', 'pg_temp'
 as $function$
 declare aan boolean;
 begin
+  -- Eén tegelijk: twee seintjes op hetzelfde moment wachten op elkaar.
+  perform pg_advisory_xact_lock(hashtextextended('work_claim_outlook:' || p_user_id::text, 0));
   select s.outlook_aan into aan from public.work_reminder_settings s where s.user_id = p_user_id;
 
   update public.work_reminder_jobs j set status = 'cancelled'
@@ -36,7 +43,7 @@ begin
   if aan is not true then return; end if;
 
   -- Geannuleerd vóór verzending (verzet en weer teruggezet)? Dan mag dezelfde regel opnieuw.
-  -- Hij houdt zijn nummer, dus het script herkent hem als hij toch al verstuurd was.
+  -- Was hij toch al verstuurd, dan herkent het script de taak en de begintijd en mailt het niet nog eens.
   insert into public.work_reminder_jobs as j (user_id, task_id, kind, due_at)
   select p_user_id, t.id, 'outlook_blok', (t.deadline + t.begin_tijd) at time zone 'Europe/Amsterdam'
   from public.work_tasks t
