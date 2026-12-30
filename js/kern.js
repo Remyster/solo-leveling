@@ -204,6 +204,8 @@ async function sb(path, opts={}){
     try{ const j = JSON.parse(bodyText); if(j && j.message) msg = j.message; }catch(_){}
     throw new Error(msg);
   }
+  // Taak gemaakt, veranderd of weg: de Google-agenda gaat mee (js/outlook.js).
+  if(opts.method && opts.method !== 'GET' && path.startsWith('work_tasks')) agendaStraks();
   const txt = await res.text();
   return txt ? JSON.parse(txt) : null;
 }

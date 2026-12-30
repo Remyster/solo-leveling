@@ -2,23 +2,25 @@
 // Eén bron voor het scherm Vandaag, voor "Verder kijken" en voor het inplannen van een taak.
 const AGENDA_DAGEN = 90;
 let agendaBron = null, agendaBezig = null;
+// items = je afspraken zonder WerkHub-taken (die toont de app zelf al), alles = precies wat er in Google staat.
 
 // Geeft altijd een bron terug, ook als het misgaat: {items, fouten, tot, afgekaptVanaf, fout, nietIngesteld, om}
 async function haalAgenda(force=false){
   if(!force && agendaBron && !agendaBron.fout && Date.now() - agendaBron.om < 5*60*1000) return agendaBron;
   if(agendaBezig) return agendaBezig;
   agendaBezig = (async ()=>{
-    const bron = {items:[], fouten:[], tot:null, afgekaptVanaf:null, fout:'', nietIngesteld:false, om:Date.now()};
+    const bron = {items:[], alles:[], fouten:[], tot:null, afgekaptVanaf:null, fout:'', nietIngesteld:false, om:Date.now()};
     try{
       if(!(await requireAuth())) throw new Error('Log in om je agenda te zien.');
-      const res = await fetch(`${SB_URL}/functions/v1/werkhub-agenda?days=${AGENDA_DAGEN}`, {
+      const res = await fetch(`${SB_URL}/functions/v1/werkhub-agenda?taken=1&days=${AGENDA_DAGEN}`, {
         cache:'no-store', headers:{ 'apikey': SB_KEY, 'Authorization': `Bearer ${getAccessToken()}` }
       });
       const data = await res.json().catch(()=>({}));
       if(res.status === 503){ bron.nietIngesteld = true; bron.fout = 'Agenda nog niet ingesteld.'; }
       else if(!res.ok || !Array.isArray(data.items)) throw new Error(data.error || `HTTP ${res.status}`);
       else {
-        bron.items = data.items;
+        bron.alles = data.items;
+        bron.items = data.items.filter(a=>!a.taak);
         bron.fouten = Array.isArray(data.errors) ? data.errors : [];
         // Een oudere serverversie stuurt geen 'tot' mee en kijkt maar 31 dagen vooruit.
         bron.tot = data.tot ? new Date(data.tot) : new Date(Date.now() + 30*864e5);
@@ -70,8 +72,7 @@ function agendaTwijfel(bron, datum){
   return '';
 }
 
-function agendaDagHtml(bron, datum, kop){
-  const items = agendaOpDag(bron.items, datum);
+function agendaDagHtml(bron, datum, kop, items = agendaOpDag(bron.items, datum)){
   return `<div class="agenda-dag"><div class="agenda-kop">${escapeHtml(kop)}</div>${items.length
     ? items.map(i=>`<div class="agenda-item${i.nu ? ' nu' : ''}"><span class="agenda-tijd">${escapeHtml(i.label)}</span><span>${escapeHtml(i.titel)}${i.sub ? `<small>${escapeHtml(i.sub)}</small>` : ''}</span></div>`).join('')
     : '<p class="agenda-leeg">Geen afspraken.</p>'}</div>`;
@@ -107,8 +108,8 @@ async function openAgendaVerder(){
     const d = e.target.value;
     if(!d){ dagHost.innerHTML = ''; return; }
     const twijfel = agendaTwijfel(bron, d);
-    const leeg = !agendaOpDag(bron.items, d).length;
-    dagHost.innerHTML = `<div class="ag-gekozen">${leeg && twijfel ? `<div class="agenda-kop">${escapeHtml(datumLang(d))}</div>` : agendaDagHtml(bron, d, datumLang(d))}${twijfel ? `<p class="pc-laden">${escapeHtml(twijfel)}</p>` : ''}</div>`;
+    const leeg = !agendaOpDag(bron.alles, d).length;
+    dagHost.innerHTML = `<div class="ag-gekozen">${leeg && twijfel ? `<div class="agenda-kop">${escapeHtml(datumLang(d))}</div>` : agendaDagHtml(bron, d, datumLang(d), agendaOpDag(bron.alles, d))}${twijfel ? `<p class="pc-laden">${escapeHtml(twijfel)}</p>` : ''}</div>`;
   });
   if(bron.fout){ host.innerHTML = `<p class="agenda-leeg">Agenda laden mislukt: ${escapeHtml(bron.fout)}</p>`; return; }
   let tot = 1;
@@ -117,7 +118,8 @@ async function openAgendaVerder(){
     let html = '', grens = '';
     for(let n=2; n<=tot; n++){
       const d = plusDagen(n), twijfel = agendaTwijfel(bron, d);
-      if(agendaOpDag(bron.items, d).length) html += agendaDagHtml(bron, d, datumLang(d));
+      const items = agendaOpDag(bron.alles, d);
+      if(items.length) html += agendaDagHtml(bron, d, datumLang(d), items);
       if(twijfel) grens = twijfel;
     }
     host.innerHTML = (html || '<p class="agenda-leeg">Geen afspraken in deze periode.</p>')

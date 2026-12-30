@@ -38,6 +38,8 @@ function toItem(name: string, event: any, start: any, end: any) {
     allDay,
     start: fmt(start),
     end: end ? fmt(end) : fmt(start),
+    // Door WerkHub zelf in de agenda gezet (v59). De app toont die taak al.
+    ...(/^WerkHub-taak(\s|$)/.test(event.description || "") ? { taak: true } : {}),
   };
 }
 
@@ -154,6 +156,11 @@ async function handle(req: Request) {
   for (const source of sources) {
     try { items.push(...expand(await fetchIcs(source.url), source.name, from, to)); }
     catch (error) { errors.push(`${source.name}: ${(error as Error).message}`); }
+  }
+  // Alleen wie erom vraagt krijgt ook de taken; andere apps tonen ze al uit WerkHub zelf.
+  if (new URL(req.url).searchParams.get("taken") !== "1") {
+    const zonder = items.filter((item) => !item.taak);
+    items.length = 0; items.push(...zonder);
   }
   items.sort((a, b) => a.start.localeCompare(b.start));
   // 'tot' en 'afgekapt' laten de app eerlijk zeggen wat hij niet kan zien.

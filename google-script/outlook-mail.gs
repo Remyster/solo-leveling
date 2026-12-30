@@ -1,7 +1,9 @@
 // WerkHub > Outlook: mailt vanaf je eigen Gmail een AGENDA-regel naar je werkadres.
+// WerkHub > Google-agenda: zet je taken in je eigen agenda en houdt ze bij (v59).
 // Plak dit in script.google.com. Zet in Projectinstellingen > Scripteigenschappen:
 //   SLEUTEL    een lange willekeurige tekst (dezelfde als het secret OUTLOOK_SCRIPT_KEY in Supabase)
 //   ONTVANGER  je werkadres. WerkHub kan de ontvanger niet kiezen.
+//   AGENDA     naam van de Google-agenda voor je taken. Leeg laten mag: dan is het "Werk".
 // Zet die twee nooit in deze code: de repo is openbaar.
 var NAMEN_MAX = 60, TEKST_MAX = 1000, BEWAAR_DAGEN = 400;
 
@@ -17,6 +19,7 @@ function verwerk(v) {
   var sleutel = props.getProperty('SLEUTEL'), ontvanger = props.getProperty('ONTVANGER');
   if (!sleutel || sleutel.length < 24 || !ontvanger) return { ok: false, fout: 'script_niet_ingesteld' };
   if (!v || v.sleutel !== sleutel) return { ok: false, fout: 'sleutel_onjuist' };
+  if (v.soort === 'agenda') return agenda(v, props);
   if (v.proef === true) return { ok: true, proef: true }; // controle van de koppeling, stuurt niets
 
   if (!/^[0-9a-f-]{36}$/i.test(String(v.id || ''))) return { ok: false, fout: 'nummer_ongeldig' };
@@ -42,13 +45,64 @@ function verwerk(v) {
   } finally { slot.releaseLock(); }
 }
 
+// ---- Google-agenda ----
+// v.actie: 'proef' (bestaat de agenda?), 'zet' (maken of bijwerken) of 'weg'.
+// v.nr is het vaste nummer van de afspraak: twee keer hetzelfde vragen geeft nooit twee afspraken.
+// Het script raakt alleen afspraken aan die het zelf heeft gemaakt.
+function agenda(v, props) {
+  var slot = LockService.getScriptLock();
+  if (!slot.tryLock(10000)) return { ok: false, fout: 'bezig' };
+  try {
+    var naam = String(props.getProperty('AGENDA') || 'Werk').trim().toLowerCase();
+    var lijst = CalendarApp.getAllOwnedCalendars().filter(function (k) { return k.getName().trim().toLowerCase() === naam; });
+    if (lijst.length !== 1) return { ok: false, fout: lijst.length ? 'naam_dubbel' : 'niet_gevonden' };
+    if (v.actie === 'proef') return { ok: true, agenda: true };
+    var nr = String(v.nr || '');
+    if (!/^[0-9a-f-]{36}$/i.test(nr)) return { ok: false, fout: 'nummer_ongeldig' };
+    var kal = lijst[0], kenmerk = 'cal_' + nr;
+    var ev = zoekAfspraak(kal, String(props.getProperty(kenmerk) || '').split(' ')[0]);
+    if (v.actie === 'weg') {
+      if (ev) ev.deleteEvent();
+      props.deleteProperty(kenmerk);
+      return { ok: true, agenda: true };
+    }
+    var tijd = /^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/;
+    if (v.actie !== 'zet' || !tijd.test(String(v.begin)) || !tijd.test(String(v.eind)) || v.eind <= v.begin) return { ok: false, fout: 'tijd_ongeldig' };
+    var begin = Utilities.parseDate(v.begin, 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm'), eind = Utilities.parseDate(v.eind, 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm');
+    var titel = String(v.titel || 'Taak').slice(0, 200), waar = String(v.waar || '').slice(0, 200);
+    // De eerste regel herkent WerkHub, zodat je taak op Vandaag niet dubbel staat.
+    var tekst = 'WerkHub-taak\nAanpassen doe je in WerkHub, dan verandert het hier vanzelf mee.\nnr ' + nr;
+    // Vorige keer gemaakt maar vlak daarna gestopt? Dan staat hij er al.
+    if (!ev) ev = kal.getEvents(begin, eind).filter(function (x) { return x.getDescription().indexOf('nr ' + nr) >= 0; })[0];
+    if (ev) { ev.setTime(begin, eind); ev.setTitle(titel); ev.setLocation(waar); ev.setDescription(tekst); }
+    else ev = kal.createEvent(titel, begin, eind, { location: waar, description: tekst });
+    props.setProperty(kenmerk, ev.getId() + ' ' + eind.getTime());
+    ruimOp(props);
+    return { ok: true, agenda: true };
+  } catch (fout) {
+    return { ok: false, fout: /permission|authori[sz]|toestemming|rechten/i.test(String(fout)) ? 'toestemming' : 'google_weigert' };
+  } finally { slot.releaseLock(); }
+}
+
+// Google geeft een weggegooide afspraak soms nog terug: daarom kijken of hij echt in de agenda staat.
+function zoekAfspraak(kal, id) {
+  if (!id) return null;
+  var ev = kal.getEventById(id);
+  if (!ev) return null;
+  var er = kal.getEvents(ev.getStartTime(), ev.getEndTime()).some(function (x) { return x.getId() === id; });
+  return er ? ev : null;
+}
+
 // Oude nummers weg, anders raakt de opslag van het script ooit vol.
 function ruimOp(props) {
   var alles = props.getProperties(), grens = Date.now() - BEWAAR_DAGEN * 864e5;
   Object.keys(alles).forEach(function (k) {
-    if (k.indexOf('blok_') === 0 && Number(alles[k].split(' ')[1]) < grens) props.deleteProperty(k);
+    if (/^(blok|cal)_/.test(k) && Number(alles[k].split(' ')[1]) < grens) props.deleteProperty(k);
   });
 }
 
 // Eén keer zelf uitvoeren in de editor: dan vraagt Google om toestemming. Stuurt niets.
-function toestemming() { Logger.log('Mails over vandaag: ' + MailApp.getRemainingDailyQuota()); }
+function toestemming() {
+  Logger.log('Mails over vandaag: ' + MailApp.getRemainingDailyQuota());
+  Logger.log("Je agenda's: " + CalendarApp.getAllOwnedCalendars().map(function (k) { return k.getName(); }).join(', '));
+}

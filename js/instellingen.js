@@ -265,7 +265,7 @@ document.getElementById('btnSettings').addEventListener('click', ()=>{
     <button class="closex" onclick="closeSheet()">✕</button>
     <h2>⚙️ Instellingen</h2>
     <div class="field"><button class="btn ghost" id="btnReminders" style="width:100%">🔔 Meldingen: Telegram, e-mail, push</button></div>
-    <div class="field"><button class="btn ghost" id="btnOutlook" style="width:100%">📤 Blokken in Outlook</button></div>
+    <div class="field"><button class="btn ghost" id="btnOutlook" style="width:100%">📤 Outlook en Google-agenda</button></div>
     <div class="field">
       <label>Anthropic API-key — reserve, meestal niet nodig</label>
       <input type="text" id="fAiKey" value="${escapeHtml(getAiKey())}" placeholder="sk-ant-...">

@@ -257,18 +257,20 @@ function outlookInhoud(task) {
   };
 }
 
-async function outlookScript(inhoud) {
+async function outlookScript(inhoud, soort = "outlook") {
   const url = required("OUTLOOK_SCRIPT_URL"), sleutel = required("OUTLOOK_SCRIPT_KEY");
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) throw new HttpError(503, "outlook_url_ongeldig");
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) throw new HttpError(503, `${soort}_url_ongeldig`);
   let data = null;
   try {
     // Apps Script leest geen headers: de sleutel gaat in de body. Het antwoord komt via een omleiding.
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...inhoud, sleutel }), signal: AbortSignal.timeout(25_000) });
     data = JSON.parse(await response.text());
-  } catch { throw new HttpError(503, "outlook_geen_antwoord"); }
+  } catch { throw new HttpError(503, `${soort}_geen_antwoord`); }
   // Ook bij een fout geeft Google vaak 200: alleen ok:true telt.
-  if (data?.ok !== true) throw new HttpError(503, `outlook_${/^[a-z_]{1,40}$/.test(data?.fout || "") ? data.fout : "geweigerd"}`);
+  if (data?.ok !== true) throw new HttpError(503, `${soort}_${/^[a-z_]{1,40}$/.test(data?.fout || "") ? data.fout : "geweigerd"}`);
+  // Het script van v57 kent de agenda niet.
+  if (soort === "agenda" && data.agenda !== true) throw new HttpError(503, "agenda_script_oud");
 }
 
 async function deliverOutlook(taskId = null) {
@@ -304,6 +306,27 @@ async function deliverOutlook(taskId = null) {
     catch { console.error("werkhub-outlook", "stand_niet_bewaard"); } // volgende ronde antwoordt het script "dubbel"
   }
   return { sent, failed };
+}
+
+// ============ GOOGLE-AGENDA (v59) ============
+// De database vergelijkt je taken met wat er in Google staat (work_claim_agenda). Hier alleen uitvoeren.
+async function deliverAgenda() {
+  let gedaan = 0, mislukt = 0;
+  for (let ronde = 0; ronde < 4; ronde++) {
+    const werk = await database("rpc/work_claim_agenda", { method: "POST", body: JSON.stringify({ p_user_id: required("REMINDER_OWNER_ID") }) });
+    if (!werk.length) break;
+    for (const w of werk) {
+      let fout = null;
+      try {
+        await outlookScript({ soort: "agenda", actie: w.actie, nr: w.id, titel: w.titel, waar: w.waar, begin: w.begin_op, eind: w.eind_op }, "agenda");
+        gedaan++;
+      } catch (error) { mislukt++; fout = error instanceof HttpError ? error.message : "agenda_mislukt"; }
+      try { await database("rpc/work_klaar_agenda", { method: "POST", body: JSON.stringify({ p_id: w.id, p_hash: w.hash, p_begin: w.begin_op, p_fout: fout }) }); }
+      catch { console.error("werkhub-agenda", "stand_niet_bewaard"); } // over 5 minuten opnieuw; het script maakt hem niet dubbel
+      if (fout === "agenda_geen_antwoord") return { gedaan, mislukt }; // Google ligt eruit: niet blijven wachten
+    }
+  }
+  return { gedaan, mislukt };
 }
 
 async function deliverJobs() {
@@ -655,7 +678,10 @@ Deno.serve(async request => {
       let outlook = null;
       try { outlook = await deliverOutlook(); }
       catch (error) { console.error("werkhub-outlook", error instanceof HttpError ? error.message : "failed"); }
-      return json({ reminder, outlook });
+      let agenda = null;
+      try { agenda = await deliverAgenda(); }
+      catch (error) { console.error("werkhub-agenda", error instanceof HttpError ? error.message : "failed"); }
+      return json({ reminder, outlook, agenda });
     }
     const user = await authenticate(request);
     if (action === "status" && request.method === "GET") {
@@ -684,6 +710,13 @@ Deno.serve(async request => {
     if (action === "outlook") {
       if (body.taak !== undefined && !UUID.test(String(body.taak))) throw new HttpError(400, "invalid_task");
       return json(await deliverOutlook(body.taak || null));
+    }
+    if (action === "agenda") return json(await deliverAgenda());
+    if (action === "agenda-aan") {
+      if (typeof body.aan !== "boolean") throw new HttpError(400, "invalid_settings");
+      if (body.aan) await outlookScript({ soort: "agenda", actie: "proef" }, "agenda");
+      await database("rpc/work_zet_agenda", { method: "POST", body: JSON.stringify({ p_user_id: user.id, p_aan: body.aan }) });
+      return json({ aan: body.aan });
     }
     if (action === "outlook-aan") {
       if (typeof body.aan !== "boolean") throw new HttpError(400, "invalid_settings");

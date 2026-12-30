@@ -111,12 +111,72 @@ function outlookTeken(){
 }
 function outlookStraks(){ if(!outlookAan()) return; clearTimeout(outlookTimer); outlookTimer = setTimeout(()=>outlookSein(), OUTLOOK_WACHT); }
 
+// ---- Google-agenda (v59) ----
+// De server vergelijkt je taken met Google en werkt bij wat anders is. Hier alleen een seintje na een
+// wijziging; mis je dat (app dicht), dan pakt de klok op de server het binnen een kwartier op.
+const AGENDA_KEY = 'werkhubAgendaAan';
+let agendaTimer = null, agendaBekend = false;
+function agendaStraks(){
+  if(localStorage.getItem(AGENDA_KEY) !== '1') return;
+  clearTimeout(agendaTimer);
+  agendaTimer = setTimeout(()=>reminderApi('agenda', {}).catch(error=>console.warn('Agenda-seintje', error.message)), 3000);
+}
+async function laadAgendaStand(){
+  try{
+    const s = await sb('rpc/work_agenda_stand', {method:'POST', body:'{}', signal:AbortSignal.timeout(6000)});
+    if(typeof s?.aan !== 'boolean') return null;
+    localStorage.setItem(AGENDA_KEY, s.aan ? '1' : '0');
+    return s;
+  }catch(error){ return null; }
+}
+const AGENDA_FOUT = {
+  agenda_niet_gevonden:'Ik vind je agenda niet. Heet hij anders dan "Werk"? Zet de naam dan in het Google-script bij AGENDA.',
+  agenda_naam_dubbel:'Je hebt twee agenda\'s met dezelfde naam. Geef er een een andere naam.',
+  agenda_toestemming:'Google heeft nog toestemming nodig: voer in het script "toestemming" uit.',
+  agenda_script_oud:'Het Google-script is nog de oude versie. Plak de nieuwe en zet een nieuwe versie live.',
+  agenda_sleutel_onjuist:'De sleutel in Supabase en in het Google-script zijn niet gelijk.',
+  agenda_geen_antwoord:'Google gaf geen antwoord. Probeer het zo nog eens.'
+};
+const agendaFout = tekst => AGENDA_FOUT[Object.keys(AGENDA_FOUT).find(k=>String(tekst).includes(k))] || (/missing_OUTLOOK/.test(tekst) ? 'Het adres of de sleutel van het Google-script ontbreekt in Supabase.' : 'Lukte niet: ' + tekst);
+function agendaStandTekst(s){
+  if(!s.aan) return 'Staat uit.';
+  return ['Staat aan.', s.staat ? `${s.staat} ${s.staat === 1 ? 'taak' : 'taken'} in je agenda.` : '', s.wacht ? `${s.wacht} onderweg.` : '',
+    s.mislukt ? `⚠️ ${s.mislukt} mislukt. ${agendaFout(s.fout || '')} Zet daarna uit en weer aan.` : ''].filter(Boolean).join(' ');
+}
+async function koppelAgendaInstelling(){
+  const vink = document.getElementById('fAgendaAan'), status = document.getElementById('agendaKoppelStatus');
+  const stand = await laadAgendaStand();
+  if(!vink.isConnected) return;
+  if(!stand){ status.textContent = 'Kon niet laden, of dit staat nog niet klaar op de server.'; return; }
+  vink.checked = stand.aan; vink.disabled = false; status.textContent = agendaStandTekst(stand);
+  vink.addEventListener('change', async ()=>{
+    const wil = vink.checked;
+    vink.disabled = true; status.textContent = wil ? 'Koppeling met Google controleren…' : 'Uitzetten…';
+    try{
+      await reminderApi('agenda-aan', {aan:wil});
+      localStorage.setItem(AGENDA_KEY, wil ? '1' : '0');
+      if(wil){ status.textContent = 'Staat aan. Je taken worden erin gezet…'; await reminderApi('agenda', {}); }
+      const nu = await laadAgendaStand();
+      status.textContent = nu ? agendaStandTekst(nu) : wil ? 'Staat aan.' : 'Staat uit.';
+    }catch(error){
+      const nu = await laadAgendaStand();
+      vink.checked = nu ? nu.aan : !wil;
+      status.textContent = agendaFout(error.message);
+    }finally{ vink.disabled = false; }
+  });
+}
+
 // ---- Instellingen: de hoofdschakelaar ----
 async function openOutlookInstelling(){
-  openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button><h2>📤 Blokken in Outlook</h2>
+  openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button><h2>📤 Outlook en Google-agenda</h2>
     <p class="hintje">Een nieuwe taak met datum en begintijd wordt vanzelf een blok in je werkagenda. Bestaande taken blijven uit, tot je ze zelf aanvinkt.</p>
     <label class="outlook-vink"><input type="checkbox" id="fOutlookAan" disabled> Blokken versturen</label>
-    <p class="hintje" id="outlookStatus" role="status">Laden…</p>`);
+    <p class="hintje" id="outlookStatus" role="status">Laden…</p>
+    <h3 class="koppel-kop">📅 Google-agenda</h3>
+    <p class="hintje">Werktaken met datum en begintijd staan vanzelf in je Google-agenda, met titel en locatie. Verzet je een taak, vink je hem vooraf af of gooi je hem weg, dan gaat je agenda mee.</p>
+    <label class="outlook-vink"><input type="checkbox" id="fAgendaAan" disabled> Taken in Google-agenda</label>
+    <p class="hintje" id="agendaKoppelStatus" role="status">Laden…</p>`);
+  koppelAgendaInstelling();
   const vink = document.getElementById('fOutlookAan'), status = document.getElementById('outlookStatus');
   const stand = await laadOutlook(true);
   if(!vink.isConnected) return;
