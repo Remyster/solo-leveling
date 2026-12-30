@@ -67,7 +67,8 @@ begin
 
   -- Iets anders dan de vorige poging? Dan weer vanaf nul proberen.
   -- Gaf Google net geen antwoord, dan kan die opdracht nog lopen: eerst de wachttijd uitzitten.
-  update public.work_agenda_sync r set attempts = 0, status = 'wacht', last_error = null,
+  update public.work_agenda_sync r set attempts = 0, status = 'wacht',
+    last_error = case when r.last_error = 'agenda_geen_antwoord' and r.available_at > now() then r.last_error end,
     available_at = case when r.last_error = 'agenda_geen_antwoord' then greatest(r.available_at, now()) else now() end
   from (select r2.id, coalesce(g.hash, 'weg') as doel from public.work_agenda_sync r2 left join pg_temp._gewenst g on g.task_id = r2.task_id) d
   where d.id = r.id and r.user_id = p_user_id and r.hash is distinct from d.doel and r.poging_hash is distinct from d.doel
