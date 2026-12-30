@@ -20,6 +20,8 @@ create table if not exists public.work_agenda_sync (
   available_at timestamptz not null default now(),
   last_error text
 );
+-- Begintijd van een poging zonder zeker antwoord: de afspraak kan daar al staan.
+alter table public.work_agenda_sync add column if not exists poging_moment timestamptz;
 alter table public.work_agenda_sync enable row level security;
 -- Geen policies: alleen de server komt erbij.
 revoke all on public.work_agenda_sync from public, anon, authenticated;
@@ -54,12 +56,12 @@ begin
   -- Vaste taak die al geweest is en nu op de volgende datum staat: de oude afspraak blijft als
   -- geschiedenis staan, de nieuwe datum krijgt een eigen afspraak.
   delete from public.work_agenda_sync r using pg_temp._gewenst g
-  where r.user_id = p_user_id and g.task_id = r.task_id and g.vast and r.moment <= now() and g.moment <> r.moment
+  where r.user_id = p_user_id and g.task_id = r.task_id and g.vast and greatest(r.moment, r.poging_moment) <= now() and g.moment <> r.moment
     and not (r.status = 'bezig' and r.available_at > now());
   -- Taak klaar, weg of zonder tijd: wat al geweest is blijft staan, wat nooit verstuurd is hoeft niet weg.
   delete from public.work_agenda_sync r
   where r.user_id = p_user_id and not exists (select 1 from pg_temp._gewenst g where g.task_id = r.task_id)
-    and (r.moment <= now() or r.poging_hash is null) and not (r.status = 'bezig' and r.available_at > now());
+    and (greatest(r.moment, r.poging_moment) <= now() or r.poging_hash is null) and not (r.status = 'bezig' and r.available_at > now());
 
   insert into public.work_agenda_sync (user_id, task_id, moment)
   select p_user_id, g.task_id, g.moment from pg_temp._gewenst g where g.moment > now()
@@ -74,21 +76,18 @@ begin
   where d.id = r.id and r.user_id = p_user_id and r.hash is distinct from d.doel and r.poging_hash is distinct from d.doel
     and not (r.status = 'bezig' and r.available_at > now());
 
-  -- Vijf keer geprobeerd en geen antwoord bewaard: zichtbaar mislukt, niet eeuwig "onderweg".
-  update public.work_agenda_sync r set status = 'mislukt', last_error = coalesce(r.last_error, 'agenda_geen_antwoord')
-  where r.user_id = p_user_id and r.status in ('wacht', 'bezig') and r.attempts >= 5 and r.available_at <= now();
-
   -- Eén tegelijk: breekt de ronde af, dan hebben de andere taken geen poging verloren.
   return query
   with kandidaat as (
-    select r.id, coalesce(g.hash, 'weg') as doel, g.titel, g.waar, g.begin_op, g.eind_op
+    select r.id, coalesce(g.hash, 'weg') as doel, g.moment, g.titel, g.waar, g.begin_op, g.eind_op
     from public.work_agenda_sync r left join pg_temp._gewenst g on g.task_id = r.task_id
     where r.user_id = p_user_id and r.hash is distinct from coalesce(g.hash, 'weg')
-      and r.available_at <= now() and r.attempts < 5
-    order by r.moment limit 1
+      and r.available_at <= now()
+    order by r.attempts, r.moment limit 1
   ), bezig as (
     -- hash leeg: tot het script antwoordt weten we niet zeker wat er in Google staat.
     update public.work_agenda_sync r set status = 'bezig', hash = null, poging_hash = k.doel,
+      poging_moment = greatest(r.poging_moment, k.moment),
       attempts = r.attempts + 1, available_at = now() + interval '5 minutes'
     from kandidaat k where r.id = k.id returning r.id
   )
@@ -109,11 +108,13 @@ begin
     delete from public.work_agenda_sync where id = p_id and poging_hash = p_hash;
   elsif p_fout is null then
     update public.work_agenda_sync set status = 'ok', hash = p_hash, attempts = 0, available_at = now(), last_error = null,
-      moment = p_begin::timestamp at time zone 'Europe/Amsterdam'
+      poging_moment = null, moment = p_begin::timestamp at time zone 'Europe/Amsterdam'
     where id = p_id and poging_hash = p_hash;
   else
     update public.work_agenda_sync set status = case when attempts >= 5 then 'mislukt' else 'wacht' end,
-      last_error = left(p_fout, 60), available_at = now() + attempts * interval '3 minutes'
+      last_error = left(p_fout, 60),
+      -- Na vijf keer niet opgeven maar rustiger: elke 3 uur. De app toont dan een melding.
+      available_at = now() + case when attempts >= 5 then interval '3 hours' else attempts * interval '3 minutes' end
     where id = p_id and poging_hash = p_hash;
   end if;
 end;
@@ -131,7 +132,7 @@ begin
   on conflict (user_id) do update set agenda_aan = excluded.agenda_aan;
   if p_aan then
     update public.work_agenda_sync set attempts = 0, available_at = now(), status = 'wacht'
-    where user_id = p_user_id and status = 'mislukt';
+    where user_id = p_user_id and (status = 'mislukt' or attempts >= 5);
   end if;
 end;
 $function$;
@@ -146,8 +147,8 @@ as $function$
   select jsonb_build_object(
     'aan', coalesce((select s.agenda_aan from public.work_reminder_settings s where s.user_id = auth.uid()), false),
     'staat', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status = 'ok'),
-    'wacht', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status in ('wacht', 'bezig')),
-    'mislukt', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status = 'mislukt'),
+    'wacht', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status <> 'ok' and r.attempts < 5),
+    'mislukt', (select count(*) from public.work_agenda_sync r where r.user_id = auth.uid() and r.status <> 'ok' and r.attempts >= 5),
     'fout', (select r.last_error from public.work_agenda_sync r where r.user_id = auth.uid() and r.last_error is not null order by r.available_at desc limit 1))
 $function$;
 revoke all on function public.work_agenda_stand() from public, anon;

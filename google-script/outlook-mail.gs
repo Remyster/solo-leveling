@@ -60,9 +60,11 @@ function agenda(v, props) {
     var nr = String(v.nr || '');
     if (!/^[0-9a-f-]{36}$/i.test(nr)) return { ok: false, fout: 'nummer_ongeldig' };
     var kal = lijst[0], kenmerk = 'cal_' + nr;
-    var ev = zoekAfspraak(kal, String(props.getProperty(kenmerk) || '').split(' ')[0]);
+    var oud = String(props.getProperty(kenmerk) || '').split(' ');
+    // "nieuw" = vorige keer gestopt tijdens het maken: zoek op die tijd of hij er toch staat.
+    var ev = oud[0] === 'nieuw' ? zoekOpNummer(kal, new Date(Number(oud[2])), new Date(Number(oud[1])), nr) : zoekAfspraak(kal, oud[0]);
     if (v.actie === 'weg') {
-      if (ev) ev.deleteEvent();
+      if (ev && ev.getStartTime().getTime() > Date.now()) ev.deleteEvent(); // wat al geweest is blijft staan
       props.deleteProperty(kenmerk);
       return { ok: true, agenda: true };
     }
@@ -70,18 +72,28 @@ function agenda(v, props) {
     if (v.actie !== 'zet' || !tijd.test(String(v.begin)) || !tijd.test(String(v.eind)) || v.eind <= v.begin) return { ok: false, fout: 'tijd_ongeldig' };
     var begin = Utilities.parseDate(v.begin, 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm'), eind = Utilities.parseDate(v.eind, 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm');
     var titel = String(v.titel || 'Taak').slice(0, 200), waar = String(v.waar || '').slice(0, 200);
-    // De eerste regel herkent WerkHub, zodat je taak op Vandaag niet dubbel staat.
+    // Aan deze tekst met nummer herkent WerkHub hem, zodat je taak op Vandaag niet dubbel staat.
     var tekst = 'WerkHub-taak\nAanpassen doe je in WerkHub, dan verandert het hier vanzelf mee.\nnr ' + nr;
-    // Vorige keer gemaakt maar vlak daarna gestopt? Dan staat hij er al.
-    if (!ev) ev = kal.getEvents(begin, eind).filter(function (x) { return x.getDescription().indexOf('nr ' + nr) >= 0; })[0];
-    if (ev) { ev.setTime(begin, eind); ev.setTitle(titel); ev.setLocation(waar); ev.setDescription(tekst); }
-    else ev = kal.createEvent(titel, begin, eind, { location: waar, description: tekst });
+    if (!ev) ev = zoekOpNummer(kal, begin, eind, nr);
+    if (ev) {
+      ev.setTime(begin, eind); ev.setTitle(titel); ev.setLocation(waar);
+      // Wat je zelf in de beschrijving typte blijft staan.
+      var had = String(ev.getDescription() || '');
+      if (had.indexOf('nr ' + nr) < 0 || had.indexOf('WerkHub-taak') < 0) ev.setDescription(had ? tekst + '\n\n' + had : tekst);
+    } else {
+      props.setProperty(kenmerk, 'nieuw ' + eind.getTime() + ' ' + begin.getTime());
+      ev = kal.createEvent(titel, begin, eind, { location: waar, description: tekst });
+    }
     props.setProperty(kenmerk, ev.getId() + ' ' + eind.getTime());
     ruimOp(props);
     return { ok: true, agenda: true };
   } catch (fout) {
     return { ok: false, fout: /permission|authori[sz]|toestemming|rechten/i.test(String(fout)) ? 'toestemming' : 'google_weigert' };
   } finally { slot.releaseLock(); }
+}
+
+function zoekOpNummer(kal, begin, eind, nr) {
+  return kal.getEvents(begin, eind).filter(function (x) { return x.getDescription().indexOf('nr ' + nr) >= 0; })[0] || null;
 }
 
 // Google geeft een weggegooide afspraak soms nog terug: daarom kijken of hij echt in de agenda staat.

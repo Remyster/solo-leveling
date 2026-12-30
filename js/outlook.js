@@ -115,7 +115,7 @@ function outlookStraks(){ if(!outlookAan()) return; clearTimeout(outlookTimer); 
 // De server vergelijkt je taken met Google en werkt bij wat anders is. Hier alleen een seintje na een
 // wijziging; mis je dat (app dicht), dan pakt de klok op de server het binnen een kwartier op.
 const AGENDA_KEY = 'werkhubAgendaAan';
-let agendaTimer = null, agendaBekend = false;
+let agendaTimer = null, agendaGezien = 0;
 function agendaStraks(){
   if(localStorage.getItem(AGENDA_KEY) !== '1') return;
   clearTimeout(agendaTimer);
@@ -126,8 +126,17 @@ async function laadAgendaStand(){
     const s = await sb('rpc/work_agenda_stand', {method:'POST', body:'{}', signal:AbortSignal.timeout(6000)});
     if(typeof s?.aan !== 'boolean') return null;
     localStorage.setItem(AGENDA_KEY, s.aan ? '1' : '0');
+    agendaGezien = Date.now(); agendaAlarm(s);
     return s;
   }catch(error){ return null; }
+}
+// Bij Taken: hooguit eens per minuut kijken. Loopt je agenda achter, dan zie je dat meteen.
+function kijkAgendaStand(){ if(Date.now() - agendaGezien > 60000){ agendaGezien = Date.now(); laadAgendaStand(); } }
+function agendaAlarm(s){
+  const knop = document.getElementById('agendaAlarm'); if(!knop) return;
+  const mis = s.aan ? s.mislukt : 0;
+  knop.classList.toggle('hidden', !mis);
+  knop.textContent = mis ? `⚠️ ${mis} ${mis === 1 ? 'taak staat' : 'taken staan'} niet goed in je Google-agenda. Tik voor uitleg.` : '';
 }
 const AGENDA_FOUT = {
   agenda_niet_gevonden:'Ik vind je agenda niet. Heet hij anders dan "Werk"? Zet de naam dan in het Google-script bij AGENDA.',
@@ -141,7 +150,7 @@ const agendaFout = tekst => AGENDA_FOUT[Object.keys(AGENDA_FOUT).find(k=>String(
 function agendaStandTekst(s){
   if(!s.aan) return 'Staat uit.';
   return ['Staat aan.', s.staat ? `${s.staat} ${s.staat === 1 ? 'taak' : 'taken'} in je agenda.` : '', s.wacht ? `${s.wacht} onderweg.` : '',
-    s.mislukt ? `⚠️ ${s.mislukt} mislukt. ${agendaFout(s.fout || '')} Zet daarna uit en weer aan.` : ''].filter(Boolean).join(' ');
+    s.mislukt ? `⚠️ ${s.mislukt} mislukt. ${agendaFout(s.fout || '')} Ik probeer het elke 3 uur opnieuw. Sneller: zet uit en weer aan.` : ''].filter(Boolean).join(' ');
 }
 async function koppelAgendaInstelling(){
   const vink = document.getElementById('fAgendaAan'), status = document.getElementById('agendaKoppelStatus');
@@ -173,7 +182,7 @@ async function openOutlookInstelling(){
     <label class="outlook-vink"><input type="checkbox" id="fOutlookAan" disabled> Blokken versturen</label>
     <p class="hintje" id="outlookStatus" role="status">Laden…</p>
     <h3 class="koppel-kop">📅 Google-agenda</h3>
-    <p class="hintje">Werktaken met datum en begintijd staan vanzelf in je Google-agenda, met titel en locatie. Verzet je een taak, vink je hem vooraf af of gooi je hem weg, dan gaat je agenda mee.</p>
+    <p class="hintje">Werktaken met datum en begintijd staan vanzelf in je Google-agenda, met titel en locatie. Verzet je een taak, vink je hem vooraf af of gooi je hem weg, dan gaat je agenda mee. Verander titel, tijd en locatie in WerkHub en niet in Google; wat je zelf in de beschrijving typt blijft staan.</p>
     <label class="outlook-vink"><input type="checkbox" id="fAgendaAan" disabled> Taken in Google-agenda</label>
     <p class="hintje" id="agendaKoppelStatus" role="status">Laden…</p>`);
   koppelAgendaInstelling();

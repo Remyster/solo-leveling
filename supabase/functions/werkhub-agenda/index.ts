@@ -39,7 +39,7 @@ function toItem(name: string, event: any, start: any, end: any) {
     start: fmt(start),
     end: end ? fmt(end) : fmt(start),
     // Door WerkHub zelf in de agenda gezet (v59). De app toont die taak al.
-    ...(/^(?:<[^>]+>|\s)*WerkHub-taak(?=\s|<|$)/.test(event.description || "") ? { taak: true } : {}),
+    ...(/WerkHub-taak[\s\S]*nr [0-9a-f]{8}-[0-9a-f-]{27}/i.test(event.description || "") ? { taak: true } : {}),
   };
 }
 

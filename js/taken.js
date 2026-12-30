@@ -31,7 +31,7 @@ async function loadTaken(){
     kopen: dumps.filter(x=>x.categorie === 'kopen')};
   tekenTaken();
   laadOutlook().then(outlookTeken);
-  if(!agendaBekend){ agendaBekend = true; laadAgendaStand(); } // dit toestel weet dan of het een seintje moet geven
+  kijkAgendaStand(); // dit toestel weet dan of het een seintje moet geven
 }
 function loadProjecten(){ return loadTaken(); } // naam die taakscherm en Ongedaan gebruiken
 
