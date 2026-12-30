@@ -283,6 +283,11 @@ function toonInvoer(){
   $t('invTekst').readOnly = invoerBezig || opname;
   $t('invMail').classList.toggle('hidden', takenSoort === 'prive');
   $t('invFotoChip').classList.toggle('hidden', !invoerFoto);
+  for(const [knop, soort, naam] of [['btnTaakWerk','werk','Werktaak'],['btnTaakPrive','prive','Privétaak']]){
+    $t(knop).classList.toggle('hidden', takenSoort !== soort && takenSoort !== 'alles');
+    $t(knop).textContent = takenSoort === 'alles' ? `➕ ${naam}` : '➕ Taak maken';
+    $t(knop).disabled = invoerBezig || opname;
+  }
   $t('invTekst').style.height = 'auto';
   $t('invTekst').style.height = Math.min($t('invTekst').scrollHeight, 160) + 'px';
 }
@@ -320,6 +325,21 @@ function zetSoort(soort){
   bewaarConcept(); toonInvoer();
   $t('takenLijst').innerHTML = '';
   loadTaken();
+}
+// Zelf een taak maken, zonder AI. Wat al in de invoerbalk staat gaat mee, en blijft daar staan tot
+// de taak echt is opgeslagen.
+function taakUitInvoer(){
+  const tekst = $t('invTekst').value.trim(), herinner = $t('invHerinner').value, foto = invoerFoto, titel = titelUit(tekst);
+  return {
+    titel, notitie: tekst !== titel ? tekst : '', foto,
+    herinner_at: herinner ? new Date(herinner).toISOString() : null,
+    klaar(){
+      if($t('invTekst').value.trim() === tekst) $t('invTekst').value = '';
+      if($t('invHerinner').value === herinner){ $t('invHerinner').value = ''; $t('invHerinnerRij').classList.add('hidden'); }
+      if(invoerFoto === foto) invoerFoto = null;
+      invoerViaSpraak = false; invStatus(''); bewaarConcept(); toonInvoer();
+    }
+  };
 }
 async function verstuurInvoer(){
   const tekst = $t('invTekst').value.trim(), foto = invoerFoto;
@@ -411,6 +431,8 @@ $t('invLink').addEventListener('click', async ()=>{
   else invStatus('Plak je link in het vak.');
   veld.focus(); bewaarConcept(); toonInvoer();
 });
+$t('btnTaakWerk').addEventListener('click', ()=>openTaskSheet(null, {start:taakUitInvoer()}).catch(e=>toast(e.message)));
+$t('btnTaakPrive').addEventListener('click', ()=>openPriveTaak(null, taakUitInvoer()));
 $t('invMail').addEventListener('click', ()=>openTaskSheet(null, {metMail:true}).catch(e=>toast(e.message)));
 $t('invHerinnerKnop').addEventListener('click', ()=>{
   const dicht = $t('invHerinnerRij').classList.toggle('hidden');

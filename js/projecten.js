@@ -375,12 +375,13 @@ async function leesHerinnering(oud){
   return {herinner_at:iso};
 }
 
-async function openTaskSheet(id, {metMail=false}={}){
+async function openTaskSheet(id, {metMail=false, start=null}={}){
   let t = {titel:'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', taaktype:'taak', herhaling:'eenmalig', mails:[]};
+  if(start) Object.assign(t, {titel:start.titel, notitie:start.notitie});
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
   const plek = t.taaktype==='subtaak' ? (subtaakGepland(t) ? 'gepland' : t.prioriteit==='delegeren' ? 'doen' : 'rest') : prioVan(t)==='urgent' ? 'doen' : 'gepland';
-  const meerOpen = t.status==='wacht_op' || isVasteTaak(t) || metMail;
+  const meerOpen = t.status==='wacht_op' || isVasteTaak(t) || metMail || !!start?.herinner_at;
   openSheet(`
     <button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
     <h2>${id ? 'Taak' : 'Nieuwe taak'}</h2>
@@ -391,7 +392,8 @@ async function openTaskSheet(id, {metMail=false}={}){
     <p class="hintje hidden" id="vastUitleg">🔁 Vaste taak: staat bij Vast en komt op de dag zelf vanzelf bij Doen.</p>
     ${id && isVasteTaak(t) ? `<button class="btn ghost" id="btnDezeKeerGedaan" style="width:100%;margin-bottom:12px">✓ Deze keer gedaan</button>` : ''}
     <details class="meer" ${meerOpen ? 'open' : ''}><summary>Meer</summary>
-      ${herinnerVeld(t.herinner_at)}
+      ${herinnerVeld(start?.herinner_at || t.herinner_at)}
+      ${start?.foto ? '<p class="hintje">📷 De foto uit de invoerbalk gaat mee.</p>' : ''}
       <div class="field"><label for="fNotitie">Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
       <div class="field"><label for="fWaar">📍 Waar</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
       <div class="field"><label for="fWie">👤 Wie</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
@@ -520,6 +522,7 @@ async function openTaskSheet(id, {metMail=false}={}){
     try{
       Object.assign(payload, await leesHerinnering(t.herinner_at));
       const bestand = document.getElementById('fBijlage').files[0];
+      if(!bestand && start?.foto && !bijlageUrl) bijlageUrl = start.foto.url || await uploadFoto(start.foto);
       if(bestand){
         toast('Bijlage uploaden…');
         bijlageUrl = await uploadFoto(bestand);
@@ -536,28 +539,31 @@ async function openTaskSheet(id, {metMail=false}={}){
     }catch(error){ toast('Opslaan mislukt: ' + (error.message || 'onbekende fout')); btn.disabled = false; return; }
     planBron = null;
     const verzet = outlookVerstuurd(id) && (payload.deadline !== (t.deadline||null) || payload.begin_tijd !== ((t.begin_tijd||'').slice(0,5)||null));
+    start?.klaar();
     closeSheet(); toast(verzet ? 'Opgeslagen. Haal het oude blok zelf weg in Outlook.' : 'Opgeslagen'); loadTaken();
     if(payload.outlook_blok && w.begin) outlookSein(opgeslagen);
   });
 }
 
 // Privétaak: zelfde scherm, maar bewaard bij NotitieHub. Stappen en kooplijst bewerk je daar.
-function openPriveTaak(id){
-  const t = taakData.prive.find(x=>x.id === id);
+function openPriveTaak(id, start=null){
+  const t = id ? taakData.prive.find(x=>x.id === id) : {titel:start?.titel || '', notitie:start?.notitie || ''};
+  let fotoUrl = '';
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
   const extra = [Array.isArray(t.stappen) && t.stappen.length ? `${t.stappen.length} stappen` : '', t.kopen ? `kopen: ${t.kopen}` : ''].filter(Boolean).join(' · ');
   openSheet(`
     <button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
-    <h2>🏠 Privétaak</h2>
+    <h2>🏠 ${id ? 'Privétaak' : 'Nieuwe privétaak'}</h2>
     <div class="field"><label for="fTitel">Wat</label><input type="text" id="fTitel" maxlength="300" value="${escapeHtml(t.titel)}"></div>
     ${wanneerVelden(t.datum, t.tijd, null)}
     ${plekVeld(t.prioriteit || 'gepland')}
     ${extra ? `<p class="hintje">In NotitieHub: ${escapeHtml(extra)}</p>` : ''}
-    <details class="meer"><summary>Meer</summary>${herinnerVeld(t.herinner_at)}
+    <details class="meer" ${start?.herinner_at ? 'open' : ''}><summary>Meer</summary>${herinnerVeld(start?.herinner_at || t.herinner_at)}
+      ${start?.foto ? '<p class="hintje">📷 De foto uit de invoerbalk gaat mee.</p>' : ''}
       <div class="field"><label for="fNotitie">Notitie</label><textarea id="fNotitie" maxlength="4000">${escapeHtml(t.notitie||'')}</textarea></div></details>
-    <div class="sheet-actions"><button class="btn danger" id="btnWisTask">Verwijder</button><button class="btn primary" id="btnSaveTask">Opslaan</button></div>`);
+    <div class="sheet-actions">${id ? '<button class="btn danger" id="btnWisTask">Verwijder</button>' : ''}<button class="btn primary" id="btnSaveTask">Opslaan</button></div>`);
   const plekNu = koppelPlek(t.prioriteit || 'gepland', id);
-  document.getElementById('btnWisTask').addEventListener('click', e=>wisTaak('nh_taken', t, e.target));
+  document.getElementById('btnWisTask')?.addEventListener('click', e=>wisTaak('nh_taken', t, e.target));
   const btn = document.getElementById('btnSaveTask');
   btn.addEventListener('click', async ()=>{
     const w = leesWanneer(), titel = document.getElementById('fTitel').value.trim();
@@ -565,10 +571,16 @@ function openPriveTaak(id){
     if(!titel){ toast('Vul iets in bij "Wat"'); return; }
     btn.disabled = true;
     try{
-      const rows = await patchPrive(id, {titel, notitie:document.getElementById('fNotitie').value.trim(), datum:w.datum, tijd:w.begin, prioriteit:plekNu(), ...await leesHerinnering(t.herinner_at)});
+      const velden = {titel, notitie:document.getElementById('fNotitie').value.trim(), datum:w.datum, tijd:w.begin, prioriteit:plekNu(), ...await leesHerinnering(t.herinner_at)};
+      if(!id && start?.foto){
+        fotoUrl = fotoUrl || start.foto.url || await uploadFoto(start.foto);
+        velden.notitie = [velden.notitie.slice(0,3500), `Foto: ${fotoUrl}`].filter(Boolean).join('\n');
+      }
+      const rows = id ? await patchPrive(id, velden) : [await maakRij('nh_taken', velden)];
       if(!rows?.length) throw new Error('deze taak bestaat niet meer');
     }catch(error){ toast('Opslaan mislukt: ' + error.message); btn.disabled = false; return; }
     planBron = null;
+    start?.klaar();
     closeSheet(); toast('Opgeslagen'); loadTaken();
   });
 }
