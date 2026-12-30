@@ -1,4 +1,4 @@
-// Outlook-test (v57) zonder echte mail, server of database:
+// Outlook-test (v57, blokken weghalen v61) zonder echte mail, server of database:
 //   1. SQL in een proefdatabase (npm i @electric-sql/pglite in de map waar je dit draait)
 //   2. serverfunctie én Google-script met een nep-Gmail, samen met die proefdatabase
 // Draaien: node outlook-test.mjs <map van WerkHub>
@@ -20,7 +20,14 @@ await db.exec(sql); await db.exec(sql); eis(true,'migratie twee keer');
 const v56=readFileSync(APP+'/HERINNERING-MIGRATIE.sql','utf8').match(/kind in \(([\s\S]*?)\)\)/)[1].match(/'\w+'/g);
 eis(v56.every(k=>sql.includes(k)),'alle soorten van v56 blijven toegestaan');
 const q=async(s,p)=>(await db.query(s,p)).rows;
-eis(!(await q(`select has_function_privilege('authenticated','work_claim_outlook(uuid,uuid)','execute') x`))[0].x,'app mag niet zelf claimen');
+// Overgang v57 > v61: een verstuurd blok uit de oude wachtrij, en een die nog wachtte.
+await db.exec(`insert into work_tasks(id,titel,deadline,begin_tijd,eind_tijd,outlook_blok,outlook_naam) values ('22222222-2222-4222-8222-222222222222','Overgang','2099-03-01','10:00','11:30',true,'Overleg | x'),('33333333-3333-4333-8333-333333333333','Klaar al','2099-03-02','10:00',null,true,'Bezet');
+update work_tasks set status='klaar' where titel='Klaar al';
+insert into work_reminder_jobs(user_id,task_id,kind,due_at,status,sent_at) select '${ik}',id,'outlook_blok',(deadline+begin_tijd) at time zone 'Europe/Amsterdam','sent',now()-interval '1 day' from work_tasks where outlook_blok;`);
+const sql61=readFileSync(APP+'/BLOKWEG-MIGRATIE.sql','utf8');await db.exec(sql61);await db.exec(sql61);
+{const o=await q('select b.*,t.titel from work_outlook_blok b join work_tasks t on t.id=b.task_id order by moment');eis(o.length===2&&o[0].status==='staat'&&o[0].naam==='Overleg x'&&o[0].eind_op==='2099-03-01 11:30'&&o[1].eind_op==='2099-03-02 11:00','overgang '+JSON.stringify(o.map(x=>[x.status,x.naam,x.eind_op])));}
+for(const f of ['work_claim_blok(uuid,uuid)','work_klaar_blok(uuid,text,text)','work_blok_opnieuw(uuid,uuid)','work_blok_gewenst()'])for(const rol of ['anon','authenticated'])eis(!(await q(`select has_function_privilege('${rol}','${f}','execute') x`))[0].x,rol+' mag niet: '+f);
+eis(!(await q(`select has_table_privilege('authenticated','work_outlook_blok','select') x`))[0].x&&(await q(`select relrowsecurity x from pg_class where relname='work_outlook_blok'`))[0].x,'tabel dicht');
 eis(!(await q(`select has_function_privilege('anon','work_outlook_stand()','execute') x`))[0].x,'anoniem ziet niets');
 eis((await q(`select has_function_privilege('authenticated','work_outlook_stand()','execute') x`))[0].x,'ingelogd ziet stand');
 
@@ -44,6 +51,7 @@ eis(JSON.parse(gs.doPost({postData:{contents:'{'}})).ok===false,'kapotte body');
 eis(script({...basis(),eind:'2099-01-01 12:00'}).fout==='tijd_ongeldig','eind voor begin');
 {slotVrij=false;eis(script(basis()).fout==='bezig','slot bezet');slotVrij=true;}
 eis(script({...basis(),beschrijving:'x'.repeat(5000)}).ok&&mails.at(-1).tekst.length===1000,'tekst ingekort');
+{const b=basis(),{id,...z}=b,n=mails.length;eis(script({...z,soort:'blokweg',nr:id}).blokweg===true&&mails.at(-1).onderwerp==='BLOKWEG | 2099-01-01 13:00 | 2099-01-01 14:00 | Monstername'&&mails.at(-1).tekst===' ','weghaalmail');eis(script({...z,soort:'blokweg',nr:id}).dubbel&&mails.length===n+1,'weghaalmail niet twee keer');eis(script(b).ok&&/^AGENDA/.test(mails.at(-1).onderwerp),'zelfde nummer: erin en eruit los van elkaar');eis(script({...b,soort:'blokweg'}).fout==='nummer_ongeldig','weghalen zonder nr geweigerd');}
 {props['blok_'+randomUUID()]='klaar 1000';script(basis());eis(!Object.values(props).includes('klaar 1000'),'oude nummers opgeruimd');}
 
 // ---- Server, gekoppeld aan proefdatabase en script ----
@@ -51,11 +59,13 @@ const env={SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'k',SUPABASE
 let handler, resend=0, google='ok', oudeClaim=[], user=ik, patchFout=false, tijdens=null;
 const J=(d,s=200)=>new Response(d===null?null:JSON.stringify(d),{status:s,headers:{'content-type':'application/json'}});
 const nepFetch=async(u,o={})=>{ u=String(u); const url=new URL(u), b=o.body?JSON.parse(o.body):null;
- if(url.host==='script.google.com'){ if(tijdens&&!b.proef){await tijdens();tijdens=null;} if(google==='plat') throw new Error('net'); if(google==='html') return new Response('<html>fout</html>'); const r=script(b); if(google==='kwijt') throw new Error('timeout'); return J(r); }
+ if(url.host==='script.google.com'){ if(tijdens&&!b.proef){await tijdens();tijdens=null;} if(google==='plat') throw new Error('net'); if(google==='v57'&&b.soort==='blokweg') return J({ok:false,fout:'nummer_ongeldig'}); if(google==='weigert') return J({ok:false,fout:'gmail_weigert'}); if(google==='html') return new Response('<html>fout</html>'); const r=script(b); if(google==='kwijt') throw new Error('timeout'); return J(r); }
  if(url.host==='api.resend.com'){resend++;return J({});}
  if(url.pathname.includes('/auth/')) return J({id:user,email:'x@y.test'});
  const t=url.pathname.split('/').pop();
- if(t==='work_claim_outlook') return J(await q('select * from work_claim_outlook($1,$2)',[b.p_user_id,b.p_task_id]).then(r=>r.map(x=>({...x,due_at:x.due_at.toISOString()}))));
+ if(t==='work_claim_blok') return J(await q('select * from work_claim_blok($1,$2)',[b.p_user_id,b.p_task_id]));
+ if(t==='work_klaar_blok'){ if(patchFout) return J({},500); await q('select work_klaar_blok($1,$2,$3)',[b.p_id,b.p_actie,b.p_fout]); return J(null); }
+ if(t==='work_blok_opnieuw') return J((await q('select work_blok_opnieuw($1,$2) x',[b.p_user_id,b.p_id]))[0].x);
  if(t==='work_claim_reminders') return J(oudeClaim);
  const id=url.searchParams.get('id')?.slice(3);
  if(t==='work_tasks') return J(await q(`select project,titel,waar,notitie,deadline::text,begin_tijd::text,eind_tijd::text,team_id,status,outlook_blok,outlook_naam from work_tasks where id=$1`,[id]));
@@ -66,53 +76,74 @@ const nepFetch=async(u,o={})=>{ u=String(u); const url=new URL(u), b=o.body?JSON
 const bron=readFileSync(APP+'/supabase/functions/werkhub-reminders/index.ts','utf8').replace(/^import webpush.*$/m,'const webpush={};');
 const srv=vm.createContext({Deno:{env:{get:k=>env[k]},serve:h=>{handler=h}},fetch:nepFetch,Response,Request,URL,URLSearchParams,Headers,AbortSignal,TextEncoder,TextDecoder,crypto:webcrypto,console:{...console,error(){}},Intl,Date,setTimeout,clearTimeout,atob,btoa});
 vm.runInContext(bron,srv);
-const roep=async(actie,b)=>{const r=await handler(new Request('https://f.test/werkhub-reminders/'+actie,{method:'POST',headers:{authorization:'Bearer t','content-type':'application/json',origin:'https://remyster.github.io'},body:JSON.stringify(b)}));return [r.status,await r.json()];};
+const roep=async(actie,b={})=>{const r=await handler(new Request('https://f.test/werkhub-reminders/'+actie,{method:'POST',headers:{authorization:'Bearer t','content-type':'application/json',origin:'https://remyster.github.io'},body:JSON.stringify(b)}));return [r.status,await r.json()];};
 const klok=async()=>{const r=await handler(new Request('https://f.test/werkhub-reminders/dispatch',{method:'POST',headers:{'x-reminder-secret':'cron'},body:'{}'}));return [r.status,await r.json()];};
 const taak=async(x={})=>{const v={titel:'Filter spoelen',deadline:'2099-01-05',begin_tijd:'13:00',outlook_blok:true,outlook_naam:'Meting',updated_at:'2020-01-01',...x};const k=Object.keys(v);return (await q(`insert into work_tasks(${k}) values (${k.map((_,i)=>'$'+(i+1))}) returning id`,Object.values(v)))[0].id;};
-const jobs=id=>q('select * from work_reminder_jobs where task_id=$1 order by due_at',[id]); const zet=(id,s)=>db.query(`update work_tasks set ${s} where id=$1`,[id]);
-const nu=()=>db.exec(`update work_reminder_jobs set available_at=now()-interval '1 minute'`);
+const blok=id=>q('select * from work_outlook_blok where task_id=$1 order by moment,eind_op',[id]); const zet=(id,x)=>db.query(`update work_tasks set ${x} where id=$1`,[id]);
+const nu=()=>db.exec(`update work_outlook_blok set available_at=now()-interval '1 minute', sent_at=sent_at-interval '10 minutes'`);
+const rond=async()=>{await klok();await nu();await klok();}; // zien, wachttijd voorbij, uitvoeren
+const weg=async id=>{const t=(await q('select * from work_tasks where id=$1',[id]))[0];await db.query('delete from work_tasks where id=$1',[id]);return t;};
+const terug=t=>{const k=Object.keys(t);return db.query(`insert into work_tasks(${k}) values (${k.map((_,i)=>'$'+(i+1))})`,Object.values(t));};
+const sinds=n=>mails.slice(n).map(m=>m.onderwerp); const stand=async()=>{await q("select set_config('test.uid',$1,false)",[ik]);return (await q('select work_outlook_stand() s'))[0].s;};
+// Outlook nagespeeld met de twee stromen: hooguit één blok weg, alleen als alles klopt.
+const inOutlook=()=>{const l=[];for(const m of mails){const [w,...x]=m.onderwerp.split(' | '),k=x.join('|');if(w==='AGENDA')l.push(k);else{const i=l.indexOf(k);if(i>=0)l.splice(i,1);}}return l;};
 let n=mails.length;
-{const id=await taak();eis((await roep('outlook',{taak:id}))[0]===200&&!(await jobs(id)).length&&mails.length===n,'schakelaar uit: niets');
+{const id=await taak();eis((await roep('outlook',{taak:id}))[0]===200&&!(await blok(id)).length&&mails.length===n,'schakelaar uit: niets');
  env.OUTLOOK_SCRIPT_URL='https://kwaad.test/exec';eis((await roep('outlook-aan',{aan:true}))[0]===503,'verkeerd adres geweigerd');env.OUTLOOK_SCRIPT_URL='https://script.google.com/macros/s/AbC-1/exec';
  env.OUTLOOK_SCRIPT_KEY='anders';eis((await roep('outlook-aan',{aan:true}))[0]===503&&!(await q('select outlook_aan a from work_reminder_settings'))[0].a,'aanzetten met foute sleutel: blijft uit');env.OUTLOOK_SCRIPT_KEY=props.SLEUTEL;
  const [s,d]=await roep('outlook-aan',{aan:true});eis(s===200&&d.aan===true&&mails.length===n,'aanzetten stuurt geen mail');
- user=randomUUID();eis((await roep('outlook',{taak:id}))[0]>=400&&mails.length===n,'iemand anders mag niet');user=ik;
- await Promise.all([roep('outlook',{taak:id}),roep('outlook',{taak:id})]);await klok();eis(mails.length===n+1&&(await jobs(id))[0].status==='sent','dubbel opslaan: één mail');
+ user=randomUUID();eis((await roep('outlook',{taak:id}))[0]>=400&&(await roep('outlook-opnieuw',{blok:id}))[0]>=400&&mails.length===n,'iemand anders mag niet');user=ik;
+ await zet(id,`updated_at=now()`);await klok();eis(sinds(n).length===0,'overgang: verstuurde blokken niet nog eens');
+ await Promise.all([roep('outlook',{taak:id}),roep('outlook',{taak:id})]);await klok();eis(sinds(n).filter(x=>/^AGENDA/.test(x)).length===1&&(await blok(id))[0].status==='staat','dubbel opslaan: één mail');
  eis(mails.at(-1).onderwerp==='AGENDA | 2099-01-05 13:00 | 2099-01-05 14:00 | Meting'&&mails.at(-1).tekst==='Filter spoelen','geen eindtijd is 1 uur');
- await zet(id,`eind_tijd='16:00', outlook_naam='Overleg', notitie='nieuw'`);await roep('outlook',{taak:id});eis(mails.length===n+1,'andere eindtijd of naam: geen tweede mail');
- await zet(id,`deadline='2099-01-12'`);await roep('outlook',{taak:id});eis(mails.length===n+2,'nieuwe datum: nieuwe mail');
- await zet(id,`deadline='2099-01-05'`);await roep('outlook',{taak:id});eis(mails.length===n+2,'terug naar oude datum: niet nog eens');}
-eis(!(await q(`select 1 from work_reminder_jobs j join work_tasks t on t.id=j.task_id where t.titel='Oude taak'`)).length,'bestaande taak blijft uit');
-n=mails.length;
+ await nu();await klok();eis(mails.at(-1).onderwerp==='BLOKWEG | 2099-03-02 10:00 | 2099-03-02 11:00 | Bezet','overgang: al afgevinkte taak ruimt zijn blok op');
+ n=mails.length;await zet(id,`titel='Andere titel', notitie='nieuw'`);await roep('outlook',{taak:id});await nu();await klok();eis(mails.length===n,'titel of notitie: blok blijft');
+ await zet(id,`eind_tijd='16:00'`);await roep('outlook',{taak:id});await rond();eis(sinds(n).sort().join()==='AGENDA | 2099-01-05 13:00 | 2099-01-05 16:00 | Meting,BLOKWEG | 2099-01-05 13:00 | 2099-01-05 14:00 | Meting','andere eindtijd: nieuw erin, oud eruit '+sinds(n));
+ n=mails.length;await zet(id,`outlook_naam='Overleg'`);await roep('outlook',{taak:id});await rond();eis(sinds(n).length===2&&sinds(n).some(x=>/^BLOKWEG.*16:00 \| Meting$/.test(x)),'andere naam: oude naam weg');
+ n=mails.length;await zet(id,`deadline='2099-01-12'`);await roep('outlook',{taak:id});await nu();await klok();await zet(id,`deadline='2099-01-05'`);await roep('outlook',{taak:id});await nu();await klok();eis(sinds(n).length===4&&(await blok(id)).length===1&&inOutlook().filter(x=>/Overleg$/.test(x)).join()==='2099-01-05 13:00|2099-01-05 16:00|Overleg','heen en terug: precies een blok '+sinds(n));
+ n=mails.length;await zet(id,`outlook_blok=false`);await rond();eis(sinds(n).length===1&&/^BLOKWEG/.test(sinds(n)[0]),'vinkje uit: blok weg');}
+eis(!(await q(`select 1 from work_outlook_blok j join work_tasks t on t.id=j.task_id where t.titel='Oude taak'`)).length,'bestaande taak blijft uit');
 {const mail='Zelf getypt\n\n📧 Mail van Iemand <a@b.test> · ma\nOnderwerp: Geheim\n\ninhoud';
  let id=await taak({waar:'Hal 2',notitie:mail});await roep('outlook',{taak:id});eis(mails.at(-1).tekst==='Filter spoelen\nWaar: Hal 2\nZelf getypt','mailtekst weggelaten: '+mails.at(-1).tekst);
- id=await taak({outlook_naam:'Bezet',waar:'Hal 2',notitie:'x'});await roep('outlook',{taak:id});eis(/\| Bezet$/.test(mails.at(-1).onderwerp)&&mails.at(-1).tekst===' ','Bezet zonder details');
+ id=await taak({outlook_naam:' bezet ',waar:'Hal 2',notitie:'x'});await roep('outlook',{taak:id});eis(/\| Bezet$/.test(mails.at(-1).onderwerp)&&mails.at(-1).tekst===' ','Bezet zonder details');
  id=await taak({team_id:randomUUID(),waar:'Hal 2'});await roep('outlook',{taak:id});eis(/\| Bezet$/.test(mails.at(-1).onderwerp)&&mails.at(-1).tekst===' ','teamtaak zonder details');
  id=await taak({deadline:'2099-01-31',begin_tijd:'23:30'});await roep('outlook',{taak:id});eis(mails.at(-1).onderwerp.includes('2099-01-31 23:30 | 2099-02-01 00:30'),'over middernacht');
- id=await taak({deadline:'2098-07-01',begin_tijd:'09:00'});await roep('outlook',{taak:id});eis(mails.at(-1).onderwerp.includes('2098-07-01 09:00 | 2098-07-01 10:00')&&(await jobs(id))[0].due_at.toISOString()==='2098-07-01T07:00:00.000Z','zomertijd');
- for(const d of ['2098-03-30','2098-10-26']){id=await taak({deadline:d,begin_tijd:'08:00'});await roep('outlook',{taak:id});eis((await jobs(id))[0].status==='sent','rond klokwissel '+d);}}
+ id=await taak({deadline:'2098-07-01',begin_tijd:'09:00',outlook_naam:'Lange '+'naam '.repeat(20)+'| x'});await roep('outlook',{taak:id});eis(mails.at(-1).onderwerp.includes('2098-07-01 09:00 | 2098-07-01 10:00')&&(await blok(id))[0].moment.toISOString()==='2098-07-01T07:00:00.000Z','zomertijd');const erin=mails.at(-1).onderwerp;await weg(id);await rond();eis(sinds(0).includes(erin.replace('AGENDA','BLOKWEG')),'lange naam: weghaalmail precies gelijk '+erin+' / '+mails.at(-1).onderwerp);}
 n=mails.length;
-{let id=await taak({deadline:'2020-01-01'});await roep('outlook',{taak:id});eis(!(await jobs(id)).length&&mails.length===n,'verleden: niets');
- id=await taak({updated_at:new Date().toISOString()});await klok();eis(!(await jobs(id)).length,'net opgeslagen: klok wacht op Ongedaan');await zet(id,`updated_at=now()-interval '31 seconds'`);await klok();eis((await jobs(id))[0]?.status==='sent','klok als vangnet');}
-n=mails.length;
-{const id=await taak();await roep('outlook',{taak:id});const rij=(await q('select * from work_tasks where id=$1',[id]))[0];await db.query('delete from work_tasks where id=$1',[id]);eis(!(await jobs(id)).length,'opdracht weg met taak');
- await db.query(`insert into work_tasks(id,titel,deadline,begin_tijd,outlook_blok,outlook_naam) values ($1,$2,'2099-01-05','13:00',true,'Meting')`,[id,rij.titel]);await roep('outlook',{taak:id});eis(mails.length===n+1&&(await jobs(id))[0].status==='sent','verwijderd en teruggezet: geen tweede mail');
- const b=await taak();google='plat';tijdens=()=>db.query(`update work_reminder_jobs set status='cancelled' where task_id=$1`,[b]);await roep('outlook',{taak:b});google='ok';eis((await jobs(b))[0].status==='cancelled','tijdens verzenden geannuleerd: blijft geannuleerd');await zet(b,`outlook_blok=false`);
- const c=await taak();patchFout=true;eis((await roep('outlook',{taak:c}))[0]===200,'stand bewaren mislukt: geen crash');patchFout=false;await nu();await klok();eis(mails.length===n+2&&(await jobs(c))[0].status==='sent','daarna niet dubbel');}
-n=mails.length;
-{let id=await taak();google='plat';await roep('outlook',{taak:id});let j=(await jobs(id))[0];eis(j.status==='pending'&&j.last_error==='outlook_geen_antwoord','storing: wacht');
- google='html';await nu();await klok();eis((await jobs(id))[0].attempts===2,'geen JSON telt als mislukt');google='ok';await nu();await klok();eis((await jobs(id))[0].status==='sent'&&mails.length===n+1,'storing voorbij: één mail');
- id=await taak();google='kwijt';await roep('outlook',{taak:id});google='ok';await nu();await klok();eis((await jobs(id))[0].status==='sent'&&mails.length===n+2,'antwoord kwijt na verzenden: niet dubbel');
- id=await taak();google='plat';for(let i=0;i<6;i++){await nu();await klok();}j=(await jobs(id))[0];eis(j.status==='failed'&&j.attempts===5,'na vijf keer mislukt');google='ok';await nu();await klok();eis((await jobs(id))[0].status==='failed'&&mails.length===n+2,'mislukt blijft mislukt');
- id=await taak();props['blok_x']='';google='plat';await roep('outlook',{taak:id});google='ok';props['blok_'+id+'_209901051300']='bezig 1';await nu();await klok();j=(await jobs(id))[0];eis(j.status==='failed'&&j.last_error==='outlook_onzeker','onzeker: stopt meteen');delete props['blok_x'];
- id=await taak();google='plat';await roep('outlook',{taak:id});await db.query(`update work_reminder_jobs set due_at=now()-interval '1 minute' where task_id=$1`,[id]);google='ok';await zet(id,`deadline='2020-01-01'`);await nu();await klok();eis((await jobs(id))[0].status==='cancelled'&&mails.length===n+2,'begintijd voorbij na storing: vervalt');
- id=await taak();google='plat';await roep('outlook',{taak:id});google='ok';await zet(id,`status='klaar'`);await nu();await klok();eis((await jobs(id))[0].status==='cancelled','klaar: vervalt');await zet(id,`status='backlog'`);await klok();eis((await jobs(id))[0].status==='sent','weer open: alsnog');n=mails.length;}
-{const id=await taak();await roep('outlook',{taak:id});n=mails.length;await zet(id,`deadline='2099-02-05'`);await klok();eis(mails.length===n+1,'vaste taak: nieuwe datum, nieuwe mail');n=mails.length;
- oudeClaim=[{id:(await jobs(id))[0].id,kind:'outlook_blok',task_id:id,attempts:1}];await klok();eis(resend===0,'nooit via Resend');oudeClaim=[];
- await roep('outlook-aan',{aan:false});await zet(id,`deadline='2099-03-05'`);await klok();eis(mails.length===n,'uitgezet: niets');
+{let id=await taak({deadline:'2020-01-01'});await roep('outlook',{taak:id});eis(!(await blok(id)).length&&mails.length===n,'verleden: niets');
+ id=await taak({updated_at:new Date().toISOString()});await klok();eis(!(await blok(id)).length,'net opgeslagen: klok wacht op Ongedaan');await zet(id,`updated_at=now()-interval '31 seconds'`);await klok();eis((await blok(id))[0]?.status==='staat','klok als vangnet');
+ await rond();n=mails.length;await db.query(`update work_outlook_blok set moment=now()-interval '1 minute' where task_id=$1`,[id]);await weg(id);await rond();eis(mails.length===n,'al begonnen: blok blijft');}
+{const id=await taak();await roep('outlook',{taak:id});n=mails.length;let t=await weg(id);await roep('outlook');eis((await blok(id))[0].status==='weg'&&mails.length===n,'weggooien: eerst 30 seconden wachten');await terug(t);await roep('outlook');await nu();await klok();eis(mails.length===n&&(await blok(id))[0].status==='staat','op tijd Ongedaan: niets verstuurd');
+ t=await weg(id);await rond();eis(sinds(n).length===1&&/^BLOKWEG/.test(sinds(n)[0])&&!(await blok(id)).length,'weggegooid: blok weg');await terug(t);await roep('outlook',{taak:id});eis(sinds(n).length===2&&/^AGENDA/.test(sinds(n)[1]),'laat Ongedaan: nieuw blok');
+ n=mails.length;await weg(id);await roep('outlook');await db.query(`update work_outlook_blok set available_at=now()-interval '1 second' where task_id=$1 and available_at<now()+interval '4 minutes'`,[id]);await roep('outlook');eis(mails.length===n,'net verstuurd: weghalen wacht 5 minuten');await nu();await klok();eis(mails.length===n+1,'daarna weg');
+ const nooit=await taak({updated_at:new Date().toISOString()});google='weigert';await roep('outlook',{taak:nooit});google='ok';n=mails.length;await weg(nooit);await rond();eis(!sinds(n).some(x=>/^BLOKWEG/.test(x))&&!(await blok(nooit)).length,'nooit verstuurd en weg: geen mail');}
+// storingen
+{let id=await taak();n=mails.length;google='plat';await roep('outlook',{taak:id});let j=(await blok(id))[0];eis(j.status==='zet'&&j.last_error==='outlook_geen_antwoord','storing: wacht');
+ google='html';await nu();await klok();eis((await blok(id))[0].attempts===2,'geen JSON telt als mislukt');google='ok';await nu();await klok();eis((await blok(id))[0].status==='staat'&&mails.length===n+1,'storing voorbij: één mail');
+ id=await taak();google='kwijt';await roep('outlook',{taak:id});google='ok';await nu();await klok();eis((await blok(id))[0].status==='staat'&&mails.length===n+2,'antwoord kwijt: niet dubbel');
+ google='kwijt';await weg(id);await roep('outlook');await nu();await klok();google='ok';await nu();await klok();eis(mails.length===n+3&&!(await blok(id)).length,'weghalen, antwoord kwijt: niet twee keer');
+ id=await taak();google='kwijt';await roep('outlook',{taak:id});google='ok';await weg(id);await nu();await klok();await nu();await klok();eis(/^BLOKWEG/.test(mails.at(-1).onderwerp)&&!(await blok(id)).length,'misschien verstuurd en weg: toch opruimen');
+ id=await taak();n=mails.length;google='plat';for(let i=0;i<6;i++){await nu();await klok();}let s=await stand();eis(s.blokken.find(b=>b.taak===id).status==='failed','na vijf keer melding');google='ok';let c=mails.length;await klok();eis(mails.length===c,'dan eerst rust');await nu();await klok();eis((await blok(id))[0].status==='staat'&&mails.length===n+1,'herstelt vanzelf');
+ id=await taak();google='weigert';await roep('outlook',{taak:id});google='ok';j=(await blok(id))[0];props['blok_'+j.id+'_209901051300']='bezig 1';await nu();await klok();j=(await blok(id))[0];n=mails.length;await nu();await klok();eis(j.onzeker&&mails.length===n&&(await stand()).blokken.find(b=>b.taak===id).status==='failed','onzeker: stopt meteen');
+ eis((await roep('outlook-opnieuw',{blok:j.id}))[0]===200&&mails.length===n+1&&(await blok(id))[0].status==='staat','opnieuw sturen na onzeker');
+ const oud=(await blok(id))[0].id;await roep('outlook-opnieuw',{blok:oud});eis(mails.length===n+2,'gemiste mail: opnieuw sturen');eis((await roep('outlook-opnieuw',{blok:oud}))[0]===409&&(await roep('outlook-opnieuw',{blok:'x'}))[0]===400&&mails.length===n+2,'dubbel tikken: niet nog eens');
+ patchFout=true;id=await taak();eis((await roep('outlook',{taak:id}))[0]===200,'stand bewaren mislukt: geen crash');patchFout=false;n=mails.length;await nu();await klok();eis(mails.length===n&&(await blok(id))[0].status==='staat','daarna niet dubbel');
+ id=await taak();google='weigert';await roep('outlook',{taak:id});google='ok';tijdens=()=>zet(id,`deadline='2099-06-01'`);await nu();await klok();await nu();await klok();eis((await blok(id)).length===1&&inOutlook().filter(x=>/^2099-06-01/.test(x)).length===1,'verzet tijdens versturen: oude weg, nieuwe erin');}
+// oud script: nooit een extra blok
+{const id=await taak({outlook_naam:'Oudscript'});await roep('outlook',{taak:id});await nu();n=mails.length;await weg(id);google='v57';await klok();await nu();for(let i=0;i<6;i++){await roep('outlook');await nu();}const s=await stand();eis(mails.length===n&&s.weg.length===1&&s.weg[0].fout==='outlook_script_oud'&&s.weg[0].naam==='Oudscript','oud script: melding, geen mail '+JSON.stringify(s.weg));google='ok';await roep('outlook-opnieuw',{blok:s.weg[0].id});eis(sinds(n).length===1&&/^BLOKWEG.*Oudscript/.test(sinds(n)[0])&&!(await stand()).weg.length,'nieuw script: alsnog weg');}
+// alles bij elkaar: Outlook klopt met de taken
+{await nu();await klok();await nu();await klok();const wil=(await q(`select begin_op||'|'||eind_op||'|'||naam x from work_blok_gewenst() where moment>now() order by 1`)).map(r=>r.x),heeft=(await q(`select begin_op||'|'||eind_op||'|'||naam x from work_outlook_blok where moment>now() order by 1`)).map(r=>r.x);eis(wil.join()===heeft.join(),'administratie klopt met de taken');
+ const m0=mails.length;for(let i=0;i<12;i++)await taak({titel:'Veel',deadline:'2099-08-'+(10+i)});await roep('outlook');eis(mails.length===m0+12,'twaalf in een keer');await db.query(`delete from work_tasks where titel='Veel'`);await roep('outlook');await nu();await klok();eis(mails.length===m0+24&&!inOutlook().some(x=>/^2099-08/.test(x)),'en allemaal weer weg');}
+// de klok: loopt de voorwaarde, en slaat hij alleen aan als er iets klaarstaat?
+{await db.exec(`create table work_items(gesorteerd boolean,herinner_at timestamptz);create table nh_taken(klaar boolean,herinner_at timestamptz);alter table work_tasks add column if not exists herinner_at timestamptz;`);
+ await db.exec(readFileSync(APP+'/AGENDA-MIGRATIE.sql','utf8'));
+ const w=sql61.match(/\n  where extract\(minute from now\(\)\)::int % 15 = 0\n([\s\S]*?);\n  \$cron\$/)[1].replace(/^\s*or /,''),slaat=async()=>(await q(`select (${w}) x`))[0].x;
+ await rond();eis(!(await slaat()),'klok rust');const id=await taak({deadline:'2099-09-09'});google='weigert';await roep('outlook',{taak:id});google='ok';eis(!(await slaat()),'klok wacht de rust af');await nu();eis(await slaat(),'klok slaat aan bij een blok');await klok();eis(!(await slaat()),'klok rust weer');}
+{n=mails.length;oudeClaim=[{id:randomUUID(),kind:'outlook_blok',task_id:randomUUID(),attempts:1}];await klok();eis(resend===0,'nooit via Resend');oudeClaim=[];
+ const id=await taak();await roep('outlook-aan',{aan:false});await db.exec(`delete from work_tasks where titel='Overgang'`);await nu();await klok();eis(mails.length===n,'uitgezet: niets erin en niets eruit');
  eis((await roep('outlook-aan',{aan:'ja'}))[0]===400&&(await roep('outlook',{taak:'x'}))[0]===400,'ongeldige invoer');
- const echt=await q("select set_config('test.uid',$1,false)",[ik]);const s=(await q('select work_outlook_stand() s'))[0].s;eis(s.aan===false&&s.blokken.some(b=>b.status==='sent')&&!JSON.stringify(s).includes('Filter'),'stand zonder inhoud');
- await q("select set_config('test.uid',$1,false)",[randomUUID()]);eis((await q('select work_outlook_stand() s'))[0].s.blokken.length===0,'ander ziet niets');
- await db.exec('drop function work_claim_outlook(uuid,uuid)');const [st,d]=await klok();eis(st===200&&d.reminder&&d.outlook===null,'zonder migratie gaan herinneringen door');
- const m=(await q('select count(*) c from work_tasks'))[0].c;await db.exec(readFileSync(APP+'/OUTLOOK-TERUGDRAAIEN.sql','utf8'));eis((await q('select count(*) c from work_tasks'))[0].c===m,'terugdraaien wist niets');}
-console.log(`${goed} goed, ${fout} fout`);process.exit(fout?1:0);
+ const s=await stand();eis(s.aan===false&&s.blokken.some(b=>b.status==='sent')&&!JSON.stringify(s).includes('Filter'),'stand zonder inhoud');
+ await q("select set_config('test.uid',$1,false)",[randomUUID()]);const v=(await q('select work_outlook_stand() s'))[0].s;eis(!v.blokken.length&&!v.weg.length,'ander ziet niets');
+ await db.exec('drop function work_claim_blok(uuid,uuid)');const [st,d]=await klok();eis(st===200&&d.reminder&&d.outlook===null,'zonder migratie gaan herinneringen door');
+ const m=(await q('select count(*) c from work_tasks'))[0].c;await db.exec(readFileSync(APP+'/BLOKWEG-TERUGDRAAIEN.sql','utf8'));eis((await q('select count(*) c from work_tasks'))[0].c===m,'terugdraaien wist niets');}
+console.log(`outlook: ${goed} goed, ${fout} fout`);process.exit(fout?1:0);

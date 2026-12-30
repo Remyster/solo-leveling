@@ -13,13 +13,14 @@ async function laadOutlook(toch){
   if(outlookOntbreekt && !toch) return null;
   try{
     const s = await sb('rpc/work_outlook_stand', {method:'POST', body:'{}', signal:AbortSignal.timeout(4000)});
-    outlookStand = s && typeof s.aan === 'boolean' ? {aan:s.aan, blokken:Array.isArray(s.blokken) ? s.blokken : []} : null;
+    outlookStand = s && typeof s.aan === 'boolean' ? {aan:s.aan, blokken:Array.isArray(s.blokken) ? s.blokken : [], weg:Array.isArray(s.weg) ? s.weg : []} : null;
     outlookOntbreekt = false;
   }catch(error){
     if(!/could not find|does not exist|schema cache/i.test(error.message)) return outlookStand; // traag of offline: oude stand houden
     outlookStand = null; outlookOntbreekt = true;
   }
   try{ localStorage.setItem(OUTLOOK_KEY, outlookStand?.aan ? '1' : '0'); }catch(e){ /* alleen gemak */ }
+  outlookAlarm();
   return outlookStand;
 }
 const outlookAan = ()=> !!outlookStand?.aan;
@@ -29,15 +30,15 @@ const outlookBlok = t => outlookStand?.blokken.find(b=>b.taak === t.id && new Da
 const outlookVerstuurd = id => !!outlookStand?.blokken.some(b=>b.taak === id && b.status === 'sent');
 
 // Staat er nog een blok in je agenda op het oude, nog komende moment?
-const outlookOud = t => outlookBlok(t)?.status === 'sent' && outlookMoment(t) > Date.now() ? '. Haal het oude blok zelf weg in Outlook' : '';
+const outlookOud = t => outlookBlok(t)?.status === 'sent' && outlookMoment(t) > Date.now() ? '. Het oude blok in Outlook gaat vanzelf weg' : '';
 
 function outlookTekst(t){
   if(!t.id || !outlookAan() || !t.outlook_blok) return '';
   const b = outlookBlok(t);
-  if(b?.status === 'sent') return '✅ Verstuurd vanaf je Gmail';
+  if(b?.status === 'sent') return '📤 Verstuurd naar Outlook';
   if(b?.status === 'failed') return b.fout === 'outlook_onzeker'
     ? '⚠️ Niet zeker of de mail verstuurd is. Kijk in Outlook of het blok er staat.'
-    : '⚠️ Mislukt. Zet het blok zelf in Outlook.';
+    : '⚠️ Versturen lukt nog niet. Ik probeer het elke 3 uur opnieuw.';
   if(outlookStand.oud || !outlookMoment(t) || outlookMoment(t) <= Date.now()) return '';
   return b?.fout ? '⏳ Versturen lukte nog niet, wordt opnieuw geprobeerd' : '⏳ Wacht op versturen';
 }
@@ -46,7 +47,9 @@ const outlookMislukt = t => outlookAan() && t.outlook_blok && outlookBlok(t)?.st
 function outlookRegel(t){
   const status = outlookTekst(t);
   return (status ? `<p class="hintje" role="status">${escapeHtml(status)}</p>` : '')
-    + (t.id && outlookVerstuurd(t.id) ? '<p class="hintje">Verzet? Haal het oude blok zelf weg in Outlook. Zet je hem terug op een tijd die al verstuurd was, dan komt er geen nieuw blok.</p>' : '');
+    + (t.id && outlookAan() && t.outlook_blok && outlookBlok(t)?.id && outlookMoment(t) > Date.now() && ['sent','failed'].includes(outlookBlok(t).status)
+      ? `<p class="hintje">Verzet je de taak of gooi je hem weg, dan gaat dit blok vanzelf weg. Staat het blok niet in Outlook?</p>
+         <button type="button" class="ag-meer" onclick="outlookOpnieuw('${escapeHtml(outlookBlok(t).id)}', this)">Opnieuw sturen</button>` : '');
 }
 function outlookVeld(t, isNieuw){
   if(!outlookAan()) return '';
@@ -98,7 +101,30 @@ function koppelOutlook(t){
 }
 
 // Seintje aan de server. Lukt het niet, dan pakt de klok op de server het op.
-let outlookTimer = null;
+let outlookTimer = null, merkTimer = null;
+// Na elke wijziging: de server ziet dan meteen welk blok niet meer klopt en haalt het zo weg.
+function outlookMerk(){
+  if(!outlookAan() || !(outlookStand.oud || outlookStand.blokken.length)) return;
+  clearTimeout(merkTimer);
+  merkTimer = setTimeout(()=>reminderApi('outlook', {}).catch(error=>console.warn('Outlook-seintje', error.message)), 3000);
+}
+async function outlookOpnieuw(blok, knop){
+  knop.disabled = true; knop.textContent = 'Versturen…';
+  try{ await reminderApi('outlook-opnieuw', {blok}); knop.textContent = '📤 Opnieuw verstuurd'; }
+  catch(error){ knop.disabled = false; knop.textContent = 'Lukte niet. Nog een keer'; console.warn('Opnieuw sturen', error.message); }
+  await laadOutlook();
+}
+// Een oud blok dat niet weg wil: dat moet je weten, anders lijkt je werkagenda voller dan hij is.
+function outlookAlarm(){
+  const knop = document.getElementById('outlookAlarm'); if(!knop) return;
+  const n = outlookAan() ? (outlookStand.weg || []).length : 0;
+  knop.classList.toggle('hidden', !n);
+  knop.textContent = n ? `⚠️ ${n} ${n === 1 ? 'oud blok staat' : 'oude blokken staan'} misschien nog in Outlook. Tik voor uitleg.` : '';
+}
+function outlookWegHtml(){
+  return (outlookStand?.aan && outlookStand.weg || []).map(b=>`<div class="outlook-weg"><p class="hintje">⚠️ Kijk in Outlook of <b>${escapeHtml(b.naam)}</b> op ${escapeHtml(datumLang(b.begin.slice(0,10)))} om ${escapeHtml(b.begin.slice(11))} weg is.${/script_oud/.test(b.fout || '') ? ' Het Google-script is nog de oude versie: plak eerst de nieuwe.' : ''}</p>
+    <button type="button" class="ag-meer" onclick="outlookOpnieuw('${escapeHtml(b.id)}', this)">Nog een keer weghalen</button></div>`).join('');
+}
 async function outlookSein(taakId){
   if(!outlookAan()) return;
   try{ await reminderApi('outlook', taakId ? {taak:taakId} : {}); }
@@ -178,9 +204,10 @@ async function koppelAgendaInstelling(){
 // ---- Instellingen: de hoofdschakelaar ----
 async function openOutlookInstelling(){
   openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button><h2>📤 Outlook en Google-agenda</h2>
-    <p class="hintje">Een nieuwe taak met datum en begintijd wordt vanzelf een blok in je werkagenda. Bestaande taken blijven uit, tot je ze zelf aanvinkt.</p>
+    <p class="hintje">Een nieuwe taak met datum en begintijd wordt vanzelf een blok in je werkagenda. Bestaande taken blijven uit, tot je ze zelf aanvinkt. Verzet je een taak of gooi je hem weg, dan gaat het oude blok vanzelf weg. Dat duurt een paar minuten.</p>
     <label class="outlook-vink"><input type="checkbox" id="fOutlookAan" disabled> Blokken versturen</label>
     <p class="hintje" id="outlookStatus" role="status">Laden…</p>
+    <div id="outlookWeg"></div>
     <h3 class="koppel-kop">📅 Google-agenda</h3>
     <p class="hintje">Werktaken met datum en begintijd staan vanzelf in je Google-agenda, met titel en locatie. Verzet je een taak, vink je hem vooraf af of gooi je hem weg, dan gaat je agenda mee. Verander titel, tijd en locatie in WerkHub en niet in Google; wat je zelf in de beschrijving typt blijft staan.</p>
     <label class="outlook-vink"><input type="checkbox" id="fAgendaAan" disabled> Taken in Google-agenda</label>
@@ -191,6 +218,7 @@ async function openOutlookInstelling(){
   if(!vink.isConnected) return;
   if(!stand){ status.textContent = 'Dit staat nog niet klaar op de server.'; return; }
   vink.checked = stand.aan; vink.disabled = false;
+  document.getElementById('outlookWeg').innerHTML = outlookWegHtml();
   const zeg = ()=>{ status.textContent = vink.checked ? 'Staat aan.' : 'Staat uit. Er gaat niets naar Outlook.'; };
   zeg();
   vink.addEventListener('change', async ()=>{

@@ -545,7 +545,7 @@ async function openTaskSheet(id, {metMail=false, start=null}={}){
     planBron = null;
     const verzet = outlookVerstuurd(id) && (payload.deadline !== (t.deadline||null) || payload.begin_tijd !== ((t.begin_tijd||'').slice(0,5)||null));
     start?.klaar();
-    closeSheet(); toast(verzet ? 'Opgeslagen. Haal het oude blok zelf weg in Outlook.' : 'Opgeslagen'); loadTaken();
+    closeSheet(); toast(verzet ? 'Opgeslagen. Het oude blok in Outlook gaat vanzelf weg.' : 'Opgeslagen'); loadTaken();
     if(payload.outlook_blok && w.begin) outlookSein(opgeslagen);
   });
 }
@@ -601,8 +601,6 @@ async function wisTaak(tabel, t, knop){
   }catch(error){ toast('Verwijderen mislukt: '+error.message); knop.disabled = false; return; }
   planBron = null;
   closeSheet(); loadTaken();
-  // Stond het blok al in Outlook, dan zet Ongedaan het niet nog een keer klaar.
   const inOutlook = tabel === 'work_tasks' && outlookVerstuurd(t.id);
-  if(inOutlook) t = {...t, outlook_blok:false};
-  toastActie(inOutlook ? '🗑 Verwijderd. Haal het blok zelf weg in Outlook.' : '🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
+  toastActie(inOutlook ? '🗑 Verwijderd. Het blok in Outlook gaat ook weg.' : '🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
 }

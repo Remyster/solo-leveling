@@ -1,4 +1,5 @@
-// WerkHub > Outlook: mailt vanaf je eigen Gmail een AGENDA-regel naar je werkadres.
+// WerkHub > Outlook: mailt vanaf je eigen Gmail een AGENDA-regel (blok erin) of een
+// BLOKWEG-regel (blok weg, v61) naar je werkadres.
 // WerkHub > Google-agenda: zet je taken in je eigen agenda en houdt ze bij (v59).
 // Plak dit in script.google.com. Zet in Projectinstellingen > Scripteigenschappen:
 //   SLEUTEL    een lange willekeurige tekst (dezelfde als het secret OUTLOOK_SCRIPT_KEY in Supabase)
@@ -22,7 +23,9 @@ function verwerk(v) {
   if (v.soort === 'agenda') return agenda(v, props);
   if (v.proef === true) return { ok: true, proef: true }; // controle van de koppeling, stuurt niets
 
-  if (!/^[0-9a-f-]{36}$/i.test(String(v.id || ''))) return { ok: false, fout: 'nummer_ongeldig' };
+  // Een weghaalmail heeft een nr en geen id. Zo maakt een oude versie van dit script er nooit een nieuw blok van.
+  var weg = v.soort === 'blokweg', nummer = String((weg ? v.nr : v.id) || '');
+  if (!/^[0-9a-f-]{36}$/i.test(nummer)) return { ok: false, fout: 'nummer_ongeldig' };
   var tijd = /^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/;
   if (!tijd.test(String(v.begin)) || !tijd.test(String(v.eind)) || v.eind <= v.begin) return { ok: false, fout: 'tijd_ongeldig' };
   var naam = String(v.naam || '').replace(/[|\s\u0000-\u001f\u2028\u2029]+/g, ' ').trim().slice(0, NAMEN_MAX).trim() || 'Bezet';
@@ -31,17 +34,17 @@ function verwerk(v) {
   var slot = LockService.getScriptLock();
   if (!slot.tryLock(20000)) return { ok: false, fout: 'bezig' };
   try {
-    // Eén mail per taak per begintijd.
-    var kenmerk = 'blok_' + v.id + '_' + v.begin.replace(/\D/g, ''), eerder = props.getProperty(kenmerk);
-    if (eerder && eerder.indexOf('klaar') === 0) return { ok: true, dubbel: true };
+    // Eén mail per nummer per begintijd.
+    var kenmerk = (weg ? 'weg_' : 'blok_') + nummer + '_' + v.begin.replace(/\D/g, ''), eerder = props.getProperty(kenmerk);
+    if (eerder && eerder.indexOf('klaar') === 0) return { ok: true, dubbel: true, blokweg: weg };
     // Een vorige keer is hij midden in het versturen gestopt. Niet gokken: liever geen dan twee.
     if (eerder) return { ok: false, fout: 'onzeker' };
     props.setProperty(kenmerk, 'bezig ' + Date.now());
-    try { MailApp.sendEmail(ontvanger, ['AGENDA', v.begin, v.eind, naam].join(' | '), tekst || ' '); }
+    try { MailApp.sendEmail(ontvanger, [weg ? 'BLOKWEG' : 'AGENDA', v.begin, v.eind, naam].join(' | '), weg ? ' ' : tekst || ' '); }
     catch (fout) { props.deleteProperty(kenmerk); return { ok: false, fout: 'gmail_weigert' }; }
     props.setProperty(kenmerk, 'klaar ' + Date.now());
     ruimOp(props);
-    return { ok: true };
+    return { ok: true, blokweg: weg };
   } finally { slot.releaseLock(); }
 }
 
@@ -109,7 +112,7 @@ function zoekAfspraak(kal, id) {
 function ruimOp(props) {
   var alles = props.getProperties(), grens = Date.now() - BEWAAR_DAGEN * 864e5;
   Object.keys(alles).forEach(function (k) {
-    if (/^(blok|cal)_/.test(k) && Number(alles[k].split(' ')[1]) < grens) props.deleteProperty(k);
+    if (/^(blok|weg|cal)_/.test(k) && Number(alles[k].split(' ')[1]) < grens) props.deleteProperty(k);
   });
 }
 

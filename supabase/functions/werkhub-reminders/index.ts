@@ -236,25 +236,13 @@ async function sendPush(userId, job) {
 // ============ OUTLOOK (v57) ============
 // Een taak met begintijd gaat via een Google Apps Script (mailt vanaf Remy's Gmail) naar de
 // Power Automate-stroom die er een blok in Outlook van maakt. Nooit via Resend.
-const plusUur = (datum, tijd) => {
-  const d = new Date(`${datum}T${tijd}:00Z`);
-  d.setUTCHours(d.getUTCHours() + 1);
-  return d.toISOString().slice(0, 16).replace("T", " ");
-};
-// Kloktijden zijn Nederlandse tijd en gaan ongewijzigd mee. Pure functie, ook getest in Node.
-function outlookInhoud(task) {
-  const begin = hhmm(task.begin_tijd), eind = hhmm(task.eind_tijd);
-  const eigen = String(task.outlook_naam || "").replace(/[|\s]+/g, " ").trim().slice(0, 60).trim();
-  const kaal = !!task.team_id || !eigen || eigen.toLowerCase() === "bezet";
+// Tijd, einde en naam komen uit de database (work_blok_gewenst), want met precies dezelfde drie halen we
+// het blok later weer weg. Pure functie, ook getest in Node.
+function outlookBeschrijving(w) {
+  if (w.naam === "Bezet") return "";
   // Een toegevoegde werkmail staat onderaan de notitie, vanaf deze regel (mailNotitieBlok in js/mail.js).
-  const notitie = String(task.notitie || "").split(/^📧 Mail van /m)[0].trim();
-  return {
-    naam: kaal ? "Bezet" : eigen,
-    beschrijving: kaal ? "" : [short(task.titel, 200), task.waar ? `Waar: ${short(task.waar, 200)}` : "", notitie]
-      .filter(Boolean).join("\n").slice(0, 1000),
-    begin: `${task.deadline} ${begin}`,
-    eind: eind > begin ? `${task.deadline} ${eind}` : plusUur(task.deadline, begin),
-  };
+  const notitie = String(w.notitie || "").split(/^📧 Mail van /m)[0].trim();
+  return [short(w.titel, 200), w.waar ? `Waar: ${short(w.waar, 200)}` : "", notitie].filter(Boolean).join("\n").slice(0, 1000);
 }
 
 async function outlookScript(inhoud, soort = "outlook") {
@@ -269,42 +257,32 @@ async function outlookScript(inhoud, soort = "outlook") {
   } catch { throw new HttpError(503, `${soort}_geen_antwoord`); }
   // Het script van v57 kent de agenda niet en struikelt dan over het ontbrekende nummer.
   if (soort === "agenda" && inhoud.actie === "proef" && data?.fout === "nummer_ongeldig") throw new HttpError(503, "agenda_script_oud");
+  if (inhoud.soort === "blokweg" && (data?.fout === "nummer_ongeldig" || (data?.ok === true && data.blokweg !== true)))
+    throw new HttpError(503, "outlook_script_oud");
   // Ook bij een fout geeft Google vaak 200: alleen ok:true telt.
   if (data?.ok !== true) throw new HttpError(503, `${soort}_${/^[a-z_]{1,40}$/.test(data?.fout || "") ? data.fout : "geweigerd"}`);
   if (soort === "agenda" && data.agenda !== true) throw new HttpError(503, "agenda_script_oud");
 }
 
+// De database vergelijkt je taken met de blokken in Outlook (work_claim_blok) en geeft steeds één mail.
 async function deliverOutlook(taskId = null) {
-  const jobs = await database("rpc/work_claim_outlook", { method: "POST",
-    body: JSON.stringify({ p_user_id: required("REMINDER_OWNER_ID"), p_task_id: taskId }) });
   let sent = 0, failed = 0;
-  for (const job of jobs) {
-    let stand;
+  const stop = Date.now() + 60_000; // de rest pakt de volgende ronde
+  for (let ronde = 0; ronde < 25 && Date.now() < stop; ronde++) {
+    const [w] = await database("rpc/work_claim_blok", { method: "POST",
+      body: JSON.stringify({ p_user_id: required("REMINDER_OWNER_ID"), p_task_id: taskId }) });
+    if (!w) break;
+    let fout = null;
     try {
-      const rows = await database(`work_tasks?id=eq.${job.task_id}&select=project,titel,waar,notitie,deadline,begin_tijd,eind_tijd,team_id,status,outlook_blok,outlook_naam`);
-      const settings = await database(`work_reminder_settings?user_id=eq.${job.user_id}&select=outlook_aan`);
-      const task = rows[0], moment = new Date(job.due_at).getTime();
-      // Vlak voor versturen nog eens kijken: intussen kan hij verzet, klaar of begonnen zijn.
-      const klopt = settings[0]?.outlook_aan && task && task.project === "pwn" && task.outlook_blok && task.status !== "klaar" && task.deadline && task.begin_tijd &&
-        moment > Date.now() && amsterdamMoment(task.deadline, task.begin_tijd).getTime() === moment;
-      if (!klopt) stand = { status: "cancelled" };
-      else {
-        // Nummer van de taak, niet van de opdracht: na verwijderen en Ongedaan is de opdracht nieuw,
-        // maar taak plus begintijd blijven gelijk. Zo weigert het script een tweede blok.
-        await outlookScript({ id: job.task_id, ...outlookInhoud(task) });
-        stand = { status: "sent", sent_at: new Date().toISOString(), last_error: null };
-        sent++;
-      }
-    } catch (error) {
-      failed++;
-      const code = error instanceof HttpError ? error.message : "delivery_failed";
-      // "onzeker" niet herhalen: dat zou een tweede blok kunnen geven.
-      stand = { status: code === "outlook_onzeker" || job.attempts >= 5 ? "failed" : "pending", last_error: code };
-    }
-    // Intussen geannuleerd of teruggedraaid? Dan mag alleen "verstuurd" dat nog overschrijven.
-    const alleenBezig = stand.status === "sent" ? "" : "&status=eq.sending";
-    try { await database(`work_reminder_jobs?id=eq.${job.id}${alleenBezig}`, { method: "PATCH", body: JSON.stringify(stand) }); }
+      const blok = { naam: w.naam, begin: w.begin_op, eind: w.eind_op };
+      // Weghalen gaat met nr, niet met id: een oud script weigert dat, in plaats van er een blok bij te maken.
+      await outlookScript(w.actie === "weg" ? { soort: "blokweg", nr: w.id, ...blok }
+        : { id: w.id, beschrijving: outlookBeschrijving(w), ...blok });
+      sent++;
+    } catch (error) { failed++; fout = error instanceof HttpError ? error.message : "delivery_failed"; }
+    try { await database("rpc/work_klaar_blok", { method: "POST", body: JSON.stringify({ p_id: w.id, p_actie: w.actie, p_fout: fout }) }); }
     catch { console.error("werkhub-outlook", "stand_niet_bewaard"); } // volgende ronde antwoordt het script "dubbel"
+    if (fout === "outlook_geen_antwoord") break; // Google ligt eruit: niet blijven wachten
   }
   return { sent, failed };
 }
@@ -712,6 +690,12 @@ Deno.serve(async request => {
     if (action === "outlook") {
       if (body.taak !== undefined && !UUID.test(String(body.taak))) throw new HttpError(400, "invalid_task");
       return json(await deliverOutlook(body.taak || null));
+    }
+    if (action === "outlook-opnieuw") {
+      if (!UUID.test(String(body.blok))) throw new HttpError(400, "invalid_block");
+      const gevonden = await database("rpc/work_blok_opnieuw", { method: "POST", body: JSON.stringify({ p_user_id: user.id, p_id: body.blok }) });
+      if (gevonden !== true) throw new HttpError(409, "block_not_available");
+      return json(await deliverOutlook());
     }
     if (action === "agenda") return json(await deliverAgenda());
     if (action === "agenda-aan") {
