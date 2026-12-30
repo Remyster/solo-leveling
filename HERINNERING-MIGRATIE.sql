@@ -99,4 +99,6 @@ select cron.alter_job(
 
 commit;
 
--- Terugdraaien: zet schedule terug op '*/15 * * * *'. De extra kolommen mogen blijven staan.
+-- werkhub-reminders publiceren met verify_jwt UIT (cron en Telegram sturen geen login mee), zoals nu.
+-- Terugdraaien: zet schedule terug op '*/15 * * * *' en zet work_claim_reminders terug uit
+-- TELEGRAM-MIGRATIE.sql. De extra kolommen en de ruimere kind-check mogen blijven staan.

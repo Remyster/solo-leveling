@@ -142,6 +142,10 @@ const isHerinner = kind => kind.startsWith("herinner_");
 
 function message(kind, info = {}) {
   if (isHerinner(kind)) {
+    if (info.task?.team_id) return {
+      title: "🔔 WerkHub: herinnering aan een teamactie",
+      text: `Open WerkHub voor de details.\n\nOpen in WerkHub: ${APP_URL}?tab=taken`,
+    };
     const task = info.task || info.prive;
     const titel = short(task?.titel, 200) || "Je hebt een herinnering ingesteld.";
     const datum = task?.deadline || task?.datum, tijd = task?.begin_tijd || task?.tijd;
@@ -377,7 +381,7 @@ async function sendTelegramJob(userId, job) {
   const content = message(job.kind, info);
   if (isHerinner(job.kind)) {
     const id = job.task_id || job.nh_id, p = job.nh_id ? "p" : "w";
-    return sendTelegram(userId, `${content.title}${zonderLink(content.text).split("\n").slice(1).map(r => `\n${r}`).join("")}`.trim(), [
+    return sendTelegram(userId, info.task?.team_id ? content.title : `🔔 ${zonderLink(content.text)}`, [
       [{ text: "✅ Klaar", callback_data: `${p === "p" ? "kp" : "k"}:${id}` },
        { text: "⏰ 15 min", callback_data: `h${p}:${id}:15` },
        { text: "⏰ 1 uur", callback_data: `h${p}:${id}:60` }],
@@ -467,9 +471,10 @@ async function handleCallback(tg, ownerId, cb) {
   }
   if (soort === "hw" || soort === "hp") {
     const tot = new Date(Date.now() + min * 60000);
-    const rows = await database(`${soort === "hp" ? "nh_taken" : "work_tasks"}?id=eq.${id}`, { method: "PATCH",
+    const open = soort === "hp" ? "nh_taken?klaar=is.false" : "work_tasks?status=neq.klaar";
+    const rows = await database(`${open}&id=eq.${id}`, { method: "PATCH",
       body: JSON.stringify({ herinner_at: tot.toISOString() }) });
-    if (!rows.length) return "Deze taak bestaat niet meer";
+    if (!rows.length) return "Deze taak is al klaar of bestaat niet meer";
     await editAfter(tg, cb.message, `⏰ Ik meld me weer rond ${klok(tot)}`);
     return `Oké, rond ${klok(tot)}`;
   }
