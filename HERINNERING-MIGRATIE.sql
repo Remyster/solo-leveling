@@ -60,16 +60,16 @@ begin
       or not exists (select 1 from public.work_items i where i.id = j.item_id
         and i.herinner_user_id = p_user_id and not i.gesorteerd and i.herinner_at = j.due_at));
 
-  -- Uitstellen via Telegram zet een extra melding klaar, tot een dag na het gekozen moment.
+  -- Uitstellen via Telegram zet een extra melding klaar, tot 30 dagen na het gekozen moment.
   update public.work_reminder_jobs j set status = 'cancelled'
   where j.user_id = p_user_id and j.kind like 'herinner\_%' and j.status in ('pending', 'sending')
     and ((j.kind = 'herinner_email' and not settings.task_email)
       or (j.kind = 'herinner_push' and not settings.task_push)
       or (j.kind = 'herinner_telegram' and not settings.task_telegram)
       or not (exists (select 1 from public.work_tasks t where t.id = j.task_id
-                and t.status <> 'klaar' and j.due_at between t.herinner_at and t.herinner_at + interval '1 day')
+                and t.status <> 'klaar' and j.due_at between t.herinner_at and t.herinner_at + interval '30 days')
            or exists (select 1 from public.nh_taken n where n.id = j.nh_id
-                and not n.klaar and j.due_at between n.herinner_at and n.herinner_at + interval '1 day')));
+                and not n.klaar and j.due_at between n.herinner_at and n.herinner_at + interval '30 days')));
 
   return query select * from public.work_claim_task_reminders(p_user_id);
 end;

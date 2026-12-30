@@ -300,6 +300,8 @@ function herstelConcept(){
     if(['werk','prive','alles'].includes(c.soort) && c.soort !== takenSoort) zetSoort(c.soort);
     $t('invTekst').value = c.tekst;
     if(c.herinner){ $t('invHerinner').value = c.herinner; $t('invHerinnerRij').classList.remove('hidden'); }
+    // zetSoort() ruimde het concept net op, want het vak was toen nog leeg: opnieuw bewaren.
+    bewaarConcept();
     invStatus('Dit stond er nog. Tik op ➤ om het op te slaan.');
     toonInvoer();
   }catch(e){ /* kapot concept negeren */ }
