@@ -21,7 +21,7 @@ document.addEventListener('click', e=>{
   doel.dispatchEvent(new Event('change', {bubbles:true}));
   knop.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('sel', b===knop && !knop.dataset.leeg));
 });
-// ============ PROJECTEN TAB (alleen PWN) ============
+// ============ TAKEN: regels, vaste taken, inplannen en het taakscherm ============
 const statusLabels = {backlog:'Nog beginnen', bezig:'Mee bezig', wacht_op:'Wacht op iemand of iets', klaar:'Klaar'};
 const statusUitleg = {
   backlog:'Nog niets aan gedaan.',
@@ -119,7 +119,7 @@ async function patchTaak(id, body){
 function terugdraaien(t){
   return async ()=>{
     await patchTaak(t.id, {status:t.status, deadline:t.deadline||null, ritme_datum:t.ritme_datum||null});
-    loadProjecten(); if(typeof loadDumpSubtaken==='function') loadDumpSubtaken();
+    loadProjecten();
   };
 }
 
@@ -173,7 +173,7 @@ async function verzetVast(id, wat, knop){
 async function vinkAf(id, knop){
   const t = takenOpId[id];
   if(!t) return;
-  const kaart = knop.closest('.bak-taak, .card');
+  const kaart = knop.closest('.tk');
   try{
     if(isVasteTaak(t)){
       if(await vasteTaakGedaan(t)) { kaart.classList.add('weg'); setTimeout(loadProjecten, 260); }
@@ -182,7 +182,7 @@ async function vinkAf(id, knop){
     kaart.classList.add('weg');
     await patchTaak(id, {status:'klaar'});
     toastActie(`✓ Klaar: ${t.titel}`, 'Ongedaan', terugdraaien(t));
-    setTimeout(()=>{ loadProjecten(); if(typeof loadDumpSubtaken==='function') loadDumpSubtaken(); }, 260);
+    setTimeout(()=>{ loadProjecten(); }, 260);
   }catch(error){
     kaart.classList.remove('weg');
     toast('Afvinken mislukt: '+error.message);
@@ -209,80 +209,12 @@ function sortTakenOpDeadlineEnTijd(taken){
   });
 }
 
-async function loadProjecten(){
-  const host = document.getElementById('projLists');
-  host.innerHTML = '<div class="empty-state">Laden…</div>';
-  const tasksRaw = await sb(`work_tasks?project=eq.pwn&order=deadline.asc.nullslast`);
-  const day = new URL(location.href).searchParams.get('datum');
-  const filteredDay = /^\d{4}-\d{2}-\d{2}$/.test(day || '') ? day : null;
-  const tasks = sortTakenOpDeadlineEnTijd(filteredDay ? tasksRaw.filter(t=>t.deadline===filteredDay) : tasksRaw);
-  host.innerHTML = `<div class="pwn-actions"><button class="btn primary" onclick="openTaskSheet(null,'pwn')">+ Nieuwe taak</button><button class="btn ghost" onclick="openTaskSheet(null,'pwn','',null,null,'subtaak')">+ Subtaak</button><button class="btn ghost" onclick="openTaskSheet(null,'pwn','',null,null,'taak',true)">📧 Taak uit mail</button></div>`;
-  if(filteredDay){
-    host.innerHTML += `<div class="card">Taken op ${escapeHtml(filteredDay)} <button class="btn ghost" id="clearTaskDay">Alle taken tonen</button></div>`;
-    document.getElementById('clearTaskDay').addEventListener('click', ()=>{
-      const url = new URL(location.href); url.searchParams.delete('datum');
-      history.replaceState(null,'',url); loadProjecten();
-    });
-  }
-  if(!tasks.some(t=>t.status!=='klaar')){ host.innerHTML += '<div class="empty-state">Alles klaar. Lekker bezig!</div>'; return; }
-  takenOpId = Object.fromEntries(tasks.map(t=>[t.id, t]));
-  const open = tasks.filter(t=>t.status!=='klaar');
-  const gewoneTaken = open.filter(t=>t.taaktype!=='subtaak' && t.status!=='wacht_op');
-  const secties = [
-    // Een vaste taak staat in Vaste taken, en op de dag zelf (of te laat) ook bovenaan bij Doen.
-    {key:'urgent', titel:'🔥 Doen', uitleg:'Urgent én belangrijk: nu, anders gaat het mis.', items:[...gewoneTaken.filter(t=>!isVasteTaak(t) && prioVan(t)==='urgent'), ...gewoneTaken.filter(t=>isVasteTaak(t) && vandaagOfEerder(t)), ...open.filter(t=>oudeDelegeerTaak(t) && t.status!=='wacht_op')], standaard:true},
-    {key:'belangrijk', titel:'📌 Gepland', uitleg:'Belangrijk, niet urgent: staat in je agenda. Zonder datum staat hij onder Plannen.', items:[...gewoneTaken.filter(t=>!isVasteTaak(t) && prioVan(t)==='belangrijk'), ...open.filter(t=>subtaakGepland(t) && t.status!=='wacht_op')], standaard:true},
-    {key:'vast', titel:'🔁 Vaste taken', uitleg:'Komen elke dag/week/maand vanzelf terug. Vinkje = deze keer gedaan.', items:gewoneTaken.filter(t=>isVasteTaak(t) && !vandaagOfEerder(t)), standaard:false},
-    {key:'subtaken', titel:'🧩 Rest', uitleg:'Niet urgent, niet belangrijk: tussendoor, als je tijd over hebt.', items:open.filter(t=>t.taaktype==='subtaak' && t.prioriteit!=='delegeren' && !subtaakGepland(t) && t.status!=='wacht_op'), standaard:true},
-    {key:'wacht_op', titel:'⏳ Wacht op iemand', uitleg:statusUitleg.wacht_op, items:open.filter(t=>t.status==='wacht_op'), standaard:false}
-  ];
-  host.insertAdjacentHTML('beforeend', `<div class="bakken">${secties.map(bakHtml).join('')}</div>`);
-  host.querySelectorAll('[data-bak-meer]').forEach(b=>b.addEventListener('click', ()=>{
-    onthoudTakenSectie('bak_'+b.dataset.bakMeer, !takenSectieOpen('bak_'+b.dataset.bakMeer));
-    loadProjecten();
-  }));
-}
-
-// Een bak = een vierkante tegel met korte regels. Lange bakken tonen er 5, de rest achter "+N meer".
-const BAK_MAX = 5;
-function bakHtml(s){
-  let rijen = s.items;
-  let plannenVanaf = -1;
-  if(s.key === 'belangrijk'){
-    const metDatum = s.items.filter(t=>t.deadline || t.belangrijk_vanaf).sort((a,b)=>String(a.deadline||a.belangrijk_vanaf).localeCompare(String(b.deadline||b.belangrijk_vanaf)));
-    const zonder = s.items.filter(t=>!t.deadline && !t.belangrijk_vanaf);
-    rijen = [...metDatum, ...zonder];
-    plannenVanaf = zonder.length ? metDatum.length : -1;
-  }
-  const alles = takenSectieOpen('bak_'+s.key);
-  const zichtbaar = alles ? rijen : rijen.slice(0, BAK_MAX);
-  const html = zichtbaar.map((t,i)=>(i===plannenVanaf ? '<div class="bak-sub">🗓️ nog geen datum</div>' : '') + bakTaak(t)).join('');
-  return `<section class="bak prio-${s.key}${rijen.length ? '' : ' leeg'}" data-sectie="${s.key}" title="${escapeHtml(s.uitleg)}">
-    <h3><span>${escapeHtml(s.titel)}</span><span class="telling">${rijen.length}</span></h3>
-    <div class="bak-lijst">${html || '<div class="bak-niets">leeg</div>'}</div>
-    ${rijen.length > BAK_MAX ? `<button type="button" class="bak-meer" data-bak-meer="${s.key}">${alles ? 'minder' : `+${rijen.length - BAK_MAX} meer`}</button>` : ''}
-  </section>`;
-}
 function datumKortRelatief(iso){
   const vandaag = isoDatum(new Date()), morgen = plusDagen(1);
   if(iso === vandaag) return 'vandaag';
   if(iso === morgen) return 'morgen';
   if(iso < vandaag) return 'te laat: ' + fmtKorteDatum(iso);
   return new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL',{weekday:'short', day:'numeric', month:'short'});
-}
-function bakTaak(t){
-  const meta = [];
-  if(t.deadline) meta.push(`📅 ${datumKortRelatief(t.deadline)}${t.begin_tijd ? ' '+t.begin_tijd.slice(0,5) : ''}`);
-  else if(t.taaktype==='subtaak' && t.belangrijk_vanaf) meta.push(`⏰ ${datumKortRelatief(t.belangrijk_vanaf)}`);
-  if(isVasteTaak(t)) meta.push(`🔁 ${herhalingLabels[t.herhaling] || ''}`);
-  if(t.status==='wacht_op' && t.wie) meta.push(`⏳ ${t.wie}`);
-  if(Array.isArray(t.mails) && t.mails.length) meta.push('📧');
-  const laat = t.deadline && t.deadline < isoDatum(new Date());
-  return `<div class="bak-taak${laat ? ' laat' : ''}" onclick="openTaskSheet('${t.id}','${t.project}')">
-    <button class="vinkje" type="button" aria-label="Klaar" title="Klaar" onclick="event.stopPropagation(); vinkAf('${t.id}', this)"></button>
-    <div class="bt-tekst"><span class="bt-titel">${escapeHtml(t.titel)}</span>${meta.length ? `<span class="bt-meta">${escapeHtml(meta.join(' · '))}</span>` : ''}</div>
-    ${isVasteTaak(t) && vandaagOfEerder(t) ? `<button type="button" class="bt-verzet" aria-label="Verzetten of overslaan" title="Verzetten / overslaan" onclick="event.stopPropagation(); verzetKies('${t.id}', this)">⏩</button>` : ''}
-  </div>`;
 }
 async function verzetKies(id, knop){
   const t = takenOpId[id];
@@ -295,25 +227,20 @@ async function verzetKies(id, knop){
   if(wat) verzetVast(id, wat, knop);
 }
 
-// ---- Inplannen: laat zien wat er die dag al staat (v50) ----
-// Taken (ook vaste taken die die dag terugkomen), teammomenten en de agenda.
-let planBron = {taken:null, team:null, agenda:null, tijd:0, agendaFout:false};
+// ---- Inplannen: laat zien wat er die dag al staat (v50, 90 dagen sinds v56) ----
+// Taken (ook vaste taken die die dag terugkomen), privétaken en de agenda.
+let planBron = null;
 async function planBronLaden(){
-  if(planBron.taken && Date.now() - planBron.tijd < 60*1000) return planBron;
-  const [taken, team] = await Promise.all([
-    sb('work_tasks?status=neq.klaar&select=id,titel,deadline,begin_tijd,eind_tijd,herhaling,belangrijk_vanaf,taaktype,team_id').catch(()=>[]),
-    sb('work_team?datum=not.is.null&select=id,onderwerp,datum,status,soort').catch(()=>[])
+  if(planBron && Date.now() - planBron.tijd < 60*1000) return planBron;
+  const bron = {taken:[], prive:[], agenda:null, tijd:Date.now(), takenFout:false};
+  const stil = p => p.then(r=>r||[]).catch(()=>{ bron.takenFout = true; return []; });
+  [bron.taken, bron.prive, bron.agenda] = await Promise.all([
+    stil(sb('work_tasks?status=neq.klaar&select=id,titel,deadline,begin_tijd,eind_tijd,herhaling,belangrijk_vanaf,taaktype')),
+    stil(sb('nh_taken?klaar=eq.false&datum=not.is.null&select=id,titel,datum,tijd,duur_min')),
+    haalAgenda()
   ]);
-  planBron.taken = taken || []; planBron.team = team || []; planBron.tijd = Date.now();
-  if(!planBron.agenda){
-    try{
-      const res = await fetch(`${SB_URL}/functions/v1/werkhub-agenda?days=60`, {cache:'no-store', headers:{'apikey':SB_KEY,'Authorization':`Bearer ${getAccessToken()}`}});
-      const data = await res.json().catch(()=>({}));
-      if(res.ok && Array.isArray(data.items)){ planBron.agenda = data.items; planBron.agendaFout = false; }
-      else planBron.agendaFout = res.status !== 503;
-    }catch(e){ planBron.agendaFout = true; }
-  }
-  return planBron;
+  if(!bron.takenFout && !bron.agenda.fout) planBron = bron; // een mislukte poging niet onthouden
+  return bron;
 }
 function valtOpDag(t, datum){
   if(t.taaktype==='subtaak') return t.belangrijk_vanaf === datum;
@@ -324,25 +251,18 @@ function valtOpDag(t, datum){
   for(let i=0; i<800 && d < datum; i++) d = volgendeDeadline(d, t.herhaling);
   return d === datum;
 }
-function planOpDag(bron, datum, eigenId){
-  const lokaal = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`; };
-  const uit = [];
-  for(const t of bron.taken){
-    if(t.id === eigenId || !valtOpDag(t, datum)) continue;
-    uit.push({tijd:t.begin_tijd ? t.begin_tijd.slice(0,5) : '', eind:t.eind_tijd ? t.eind_tijd.slice(0,5) : '', tekst:t.titel, icoon:t.team_id ? '🤝' : isVasteTaak(t) ? '🔁' : '✅'});
-  }
-  for(const i of bron.team){
-    if(i.datum === datum && !['afgerond','bevestigd','vervallen'].includes(i.status)) uit.push({tijd:'', eind:'', tekst:i.onderwerp, icoon:'🤝'});
-  }
-  for(const a of (bron.agenda || [])){
-    const dag = a.allDay ? String(a.start).slice(0,10) : lokaal(a.start);
-    if(dag !== datum) continue;
-    const hhmm = d => new Date(d).toLocaleTimeString('nl-NL',{hour:'2-digit', minute:'2-digit'});
-    uit.push({tijd:a.allDay ? '' : hhmm(a.start), eind:a.allDay ? '' : hhmm(a.end), tekst:a.title || 'afspraak', icoon:'📅'});
-  }
-  return uit.sort((a,b)=>(a.tijd||'99').localeCompare(b.tijd||'99'));
-}
 const minuten = hhmm => { const [h,m] = hhmm.split(':').map(Number); return h*60 + m; };
+function planOpDag(bron, datum, eigenId){
+  const uit = [];
+  const taak = (titel, begin, eind, icoon) => {
+    const van = begin ? minuten(begin) : null;
+    uit.push({label:begin ? begin.slice(0,5) : '', begin:begin ? begin.slice(0,5) : '', van, tot:van===null ? null : eind || van + 60, tekst:titel, icoon});
+  };
+  for(const t of bron.taken) if(t.id !== eigenId && valtOpDag(t, datum)) taak(t.titel, t.begin_tijd, t.eind_tijd ? minuten(t.eind_tijd) : 0, isVasteTaak(t) ? '🔁' : '✅');
+  for(const t of bron.prive) if(t.id !== eigenId && t.datum === datum) taak(t.titel, t.tijd, t.tijd && t.duur_min ? minuten(t.tijd) + t.duur_min : 0, '🏠');
+  for(const a of agendaOpDag(bron.agenda?.items || [], datum)) uit.push({label:a.label, begin:a.begin, van:a.van, tot:a.tot, tekst:a.titel, icoon:'📅'});
+  return uit.sort((a,b)=>(a.begin||'99').localeCompare(b.begin||'99'));
+}
 async function planCheck(veldId, eigenId){
   const doel = document.getElementById('planCheck');
   const veld = document.getElementById(veldId);
@@ -359,12 +279,14 @@ async function planCheck(veldId, eigenId){
   let botst = null;
   if(begin){
     const b = minuten(begin), e = eind ? minuten(eind) : b + 60;
-    botst = lijst.find(x=>x.tijd && minuten(x.tijd) < e && (x.eind ? minuten(x.eind) : minuten(x.tijd) + 60) > b);
+    botst = lijst.find(x=>x.van !== null && x.van < e && Math.max(x.tot, x.van + 1) > b);
   }
+  // Alleen "Nog niets" zeggen als alles echt geladen is voor die dag.
+  const twijfel = [bron.takenFout ? 'Niet al je taken konden geladen worden.' : '', agendaTwijfel(bron.agenda, datum)].filter(Boolean).join(' ');
   let html = lijst.length
-    ? `<b>Op ${escapeHtml(dagNaam)} heb je al ${lijst.length}:</b><ul>${lijst.slice(0,7).map(x=>`<li>${x.icoon} ${x.tijd ? `<span class="pc-tijd">${escapeHtml(x.tijd)}</span> ` : ''}${escapeHtml(x.tekst)}</li>`).join('')}${lijst.length > 7 ? `<li>…en nog ${lijst.length-7}</li>` : ''}</ul>`
-    : `<b>✓ Nog niets op ${escapeHtml(dagNaam)}.</b> Ruimte zat.`;
-  if(botst) html += `<p class="pc-botst">⚠️ Botst met ${escapeHtml(botst.tijd)} ${escapeHtml(botst.tekst)}</p>`;
+    ? `<b>Op ${escapeHtml(dagNaam)} heb je al ${lijst.length}:</b><ul>${lijst.slice(0,7).map(x=>`<li>${x.icoon} ${x.label ? `<span class="pc-tijd">${escapeHtml(x.label)}</span> ` : ''}${escapeHtml(x.tekst)}</li>`).join('')}${lijst.length > 7 ? `<li>…en nog ${lijst.length-7}</li>` : ''}</ul>`
+    : twijfel ? `<b>Ik zie niets op ${escapeHtml(dagNaam)}, maar ik zie niet alles.</b>` : `<b>✓ Nog niets op ${escapeHtml(dagNaam)}.</b> Ruimte zat.`;
+  if(botst) html += `<p class="pc-botst">⚠️ Botst met ${escapeHtml(botst.label)} ${escapeHtml(botst.tekst)}</p>`;
   if(lijst.length >= 3){
     // Twee rustigere werkdagen in de komende twee weken.
     const kandidaten = [];
@@ -376,7 +298,7 @@ async function planCheck(veldId, eigenId){
     const rustig = kandidaten.filter(k=>k.n < lijst.length).sort((a,b)=>a.n-b.n || a.d.localeCompare(b.d)).slice(0,2).sort((a,b)=>a.d.localeCompare(b.d));
     if(rustig.length) html += `<div class="pc-rustig">Best vol. Rustiger: ${rustig.map(k=>`<button type="button" data-pc-dag="${k.d}">${escapeHtml(datumLang(k.d))} <small>(${k.n})</small></button>`).join('')}</div>`;
   }
-  if(planBron.agendaFout) html += '<p class="pc-laden">Agenda kon niet geladen worden; alleen WerkHub-taken geteld.</p>';
+  if(twijfel) html += `<p class="pc-laden">${escapeHtml(twijfel)}</p>`;
   doel.innerHTML = html;
   doel.querySelectorAll('[data-pc-dag]').forEach(b=>b.addEventListener('click', ()=>{
     veld.value = b.dataset.pcDag;
@@ -393,310 +315,261 @@ function fmtTaakDatumTijd(t){
   return datum;
 }
 
-async function openTaskSheet(id, project, prefillTekst, dumpId, teamId, taaktype = 'taak', metMail = false){
-  let t = {titel:prefillTekst||'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', project, taaktype};
+// ---- Taakscherm ----
+// Boven: Wat, Wanneer en Waar hoort het. De rest staat onder "Meer".
+const PLEKKEN = [['doen','🔥 Doen','nu'],['gepland','📌 Gepland','krijgt een moment'],['rest','🧩 Rest','tussendoor']];
+function wanneerVelden(datum, tijd, eind){
+  return `<div class="field"><label for="fDeadline">Wanneer</label>
+      <div class="wanneer"><input type="date" id="fDeadline" value="${datum||''}"><label>van <input type="time" id="fBeginTijd" aria-label="Begintijd" value="${(tijd||'').slice(0,5)}"></label>${eind === null ? '' : `<label>tot <input type="time" id="fEindTijd" aria-label="Eindtijd" value="${(eind||'').slice(0,5)}"></label>`}</div>
+      ${snelDatumKnoppen('fDeadline')}</div>
+    <div id="planCheck" class="plancheck" aria-live="polite"></div>`;
+}
+function plekVeld(plek){
+  return `<div class="field" id="plekVeld"><label>Waar hoort het?</label><div class="segrow" id="plekRow">
+    ${PLEKKEN.map(([k,l,u])=>`<button type="button" data-p="${k}" class="${k===plek?'sel':''}">${l}<small class="prio-klein">${u}</small></button>`).join('')}</div></div>`;
+}
+const herinnerVeld = iso => `<div class="field"><label for="fHerinner">⏰ Herinner me</label><input type="datetime-local" id="fHerinner" value="${iso ? lokaalDatumTijd(iso) : ''}"></div>`;
+
+// Houdt plek en datum bij elkaar: Rest heeft geen datum, dus een datum kiezen maakt er Gepland van.
+function koppelPlek(plek, eigenId){
+  let nu = plek, timer = null;
+  const velden = ['fDeadline','fBeginTijd','fEindTijd'].map(x=>document.getElementById(x)).filter(Boolean);
+  const kies = p => { nu = p; document.querySelectorAll('#plekRow button').forEach(b=>b.classList.toggle('sel', b.dataset.p===p)); };
+  const plan = ()=>{ clearTimeout(timer); timer = setTimeout(()=>planCheck('fDeadline', eigenId).catch(e=>console.error('planCheck', e)), 150); };
+  document.querySelectorAll('#plekRow button').forEach(b=>b.addEventListener('click', ()=>{
+    kies(b.dataset.p);
+    if(nu === 'rest') velden.forEach(v=>{ v.value = ''; v.dispatchEvent(new Event('input')); });
+  }));
+  velden.forEach(v=>v.addEventListener('input', ()=>{ if(v.value && nu === 'rest') kies('gepland'); plan(); }));
+  if(velden[0].value) plan();
+  return ()=>nu;
+}
+// Leest en controleert Wanneer. Geeft null (met melding) als het niet klopt.
+function leesWanneer(){
+  const w = id => document.getElementById(id)?.value || '';
+  const datum = w('fDeadline'), begin = w('fBeginTijd'), eind = w('fEindTijd');
+  if(begin && !datum){ toast('Vul een datum in bij de begintijd'); return null; }
+  if(eind && !begin){ toast('Vul ook een begintijd in bij een eindtijd'); return null; }
+  if(eind && eind <= begin){ toast('Eindtijd moet na de begintijd liggen (zelfde dag)'); return null; }
+  return {datum:datum || null, begin:begin || null, eind:eind || null};
+}
+// Alleen meesturen als hij veranderd is; een nieuwe herinnering wordt eerst gecontroleerd.
+async function leesHerinnering(oud){
+  const veld = document.getElementById('fHerinner').value;
+  if(veld === (oud ? lokaalDatumTijd(oud) : '')) return {};
+  if(!veld) return {herinner_at:null};
+  const iso = new Date(veld).toISOString();
+  await controleerHerinnering(iso);
+  return {herinner_at:iso};
+}
+
+async function openTaskSheet(id, {metMail=false}={}){
+  let t = {titel:'', waar:'', wie:'', bijlage_url:'', status:'backlog', deadline:'', notitie:'', taaktype:'taak', herhaling:'eenmalig', mails:[]};
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
-  const linkedTeamId = t.team_id || teamId || null;
-  const isTeam = !!linkedTeamId;
-
+  const plek = t.taaktype==='subtaak' ? (subtaakGepland(t) ? 'gepland' : t.prioriteit==='delegeren' ? 'doen' : 'rest') : prioVan(t)==='urgent' ? 'doen' : 'gepland';
+  const meerOpen = t.status==='wacht_op' || isVasteTaak(t) || metMail;
   openSheet(`
-    <button class="closex" onclick="closeSheet()">✕</button>
-    <h2>${id ? 'Taak bewerken' : t.taaktype==='subtaak' ? 'Nieuwe subtaak' : 'Nieuwe taak'} — ${isTeam ? 'Team / Pret' : '🔧 PWN'}</h2>
-
-    ${(!isTeam && !id && prefillTekst) ? `<div class="aihelp" id="aiHelpBox">
-      💡 AI kan proberen Waar/Wie/Deadline uit deze tekst te halen.
-      <div><button id="btnAiHelp">✨ AI-hulp gebruiken</button></div>
-    </div>` : ''}
-
-    <div class="field"><label>Wat</label><input type="text" id="fTitel" value="${escapeHtml(t.titel)}"></div>
-    <div class="field"><label>📍 Waar (locatie/URL)</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
-    <div class="field"><label>👤 Wie (contactpersoon)</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
-    ${t.taaktype==='subtaak' ? `<div class="field"><label>⏰ Wordt belangrijk op (optioneel)</label><input type="date" id="fBelangrijkVanaf" value="${t.belangrijk_vanaf||''}"></div>
-    <div id="planCheck" class="plancheck" aria-live="polite"></div>
-    <p class="hintje">Leeg laten = gewoon een klusje voor tussendoor. Met een datum gaat de subtaak meteen naar 📌 Gepland, op die datum. Geen tijd en geen herinnering.</p>` : `
-    <div class="field"><label>📅 Deadline</label><input type="date" id="fDeadline" value="${t.deadline||''}">${snelDatumKnoppen('fDeadline')}</div>
-    <div id="planCheck" class="plancheck" aria-live="polite"></div>
-    <div class="field"><label>⏰ Begintijd</label><input type="time" id="fBeginTijd" value="${(t.begin_tijd||'').slice(0,5)}">${snelTijdKnoppen('fBeginTijd')}</div>
-    <div class="field"><label>⏰ Eindtijd (optioneel)</label><input type="time" id="fEindTijd" value="${(t.eind_tijd||'').slice(0,5)}"></div>`}
-    <div id="calLinkWrap"></div>
-    ${!isTeam ? `<div class="field"><label>Hoe dringend?</label>
-      <div class="segrow" id="prioRow">
-        ${(t.taaktype==='subtaak'
-          ? [['delegeren','🔥 Doen','meteen doen'],['rest','🧩 Rest','tussendoor']]
-          : [['urgent','🔥 Doen','urgent + belangrijk: nu'],['belangrijk','📌 Gepland','belangrijk: krijgt een moment']]
-        ).map(([p,label,klein])=>`<button type="button" data-p="${p}" class="${(t.taaktype==='subtaak' ? (t.prioriteit==='delegeren'?'delegeren':'rest') : prioVan(t))===p?'sel':''}" onclick="pickPrio('${p}')">${label}<small class="prio-klein">${klein}</small></button>`).join('')}
-      </div>
-    </div>` : ''}
-    <div class="field"><label>Status</label>
-      <div class="segrow" id="statusRow">
-        ${[['backlog','Taken'],['wacht_op','Wacht op iemand of iets'],['klaar','Klaar']].map(([s,label])=>`<button data-s="${s}" class="${(t.status===s || (s==='backlog' && t.status==='bezig'))?'sel':''}" onclick="pickStatus('${s}')">${label}</button>`).join('')}
-      </div>
-      <div class="statushelp" id="statusHelp">${escapeHtml(statusUitleg[t.status]||'')}</div>
-    </div>
-    ${!isTeam && t.taaktype!=='subtaak' ? `<div class="field"><label>🔁 Soort taak</label>
-      <select id="fHerhaling">${Object.entries(herhalingLabels).map(([k,v])=>`<option value="${k}" ${(t.herhaling||'eenmalig')===k?'selected':''}>${k==='eenmalig'?'Eenmalige taak':'Vaste taak: '+v.toLowerCase()}</option>`).join('')}</select>
-      <div class="statushelp">Vaste operatortaken staan apart bovenaan. Status Klaar = de vaste taak stopt.</div>
-      ${id && isVasteTaak(t) && t.status!=='klaar' ? `<button class="btn ghost" id="btnDezeKeerGedaan" style="width:100%;margin-top:8px">✓ Deze keer gedaan</button>` : ''}
-    </div>` : ''}
-    ${!isTeam ? `<div class="field"><label>📎 Bijlage (foto/document)</label>
-      <input type="file" id="fBijlage" accept="image/*,.pdf">
-      ${t.bijlage_url ? `<div style="margin-top:6px"><a href="${t.bijlage_url}" target="_blank" style="color:var(--teal); font-size:13px">huidige bijlage bekijken</a></div>` : ''}
-    </div>
-    <div class="field"><label for="fMail">📧 Mail toevoegen (.msg of .eml)</label>
-      <input type="file" id="fMail" accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook">
-      <div class="statushelp" id="fMailInfo">Sla de mail op uit Outlook en kies hem hier. Onderwerp, afzender en tekst komen in deze taak, en de mail zelf wordt privé bewaard (alleen jouw account kan hem openen).</div>
-      <div id="fMailLijst"></div>
-    </div>` : ''}
-    <div class="field"><label>Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
-
+    <button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
+    <h2>${id ? 'Taak' : 'Nieuwe taak'}</h2>
+    <div class="field"><label for="fTitel">Wat</label><input type="text" id="fTitel" value="${escapeHtml(t.titel)}"></div>
+    ${wanneerVelden(t.deadline || (t.taaktype==='subtaak' ? t.belangrijk_vanaf : ''), t.begin_tijd, t.eind_tijd || '')}
+    ${plekVeld(plek)}
+    <p class="hintje hidden" id="vastUitleg">🔁 Vaste taak: staat bij Vast en komt op de dag zelf vanzelf bij Doen.</p>
+    ${id && isVasteTaak(t) ? `<button class="btn ghost" id="btnDezeKeerGedaan" style="width:100%;margin-bottom:12px">✓ Deze keer gedaan</button>` : ''}
+    <details class="meer" ${meerOpen ? 'open' : ''}><summary>Meer</summary>
+      ${herinnerVeld(t.herinner_at)}
+      <div class="field"><label for="fNotitie">Notitie</label><textarea id="fNotitie">${escapeHtml(t.notitie||'')}</textarea></div>
+      <div class="field"><label for="fWaar">📍 Waar</label><input type="text" id="fWaar" value="${escapeHtml(t.waar||'')}"></div>
+      <div class="field"><label for="fWie">👤 Wie</label><input type="text" id="fWie" value="${escapeHtml(t.wie||'')}"></div>
+      <div class="field"><label for="fHerhaling">🔁 Herhalen</label>
+        <select id="fHerhaling">${Object.entries(herhalingLabels).map(([k,v])=>`<option value="${k}" ${(t.herhaling||'eenmalig')===k?'selected':''}>${k==='eenmalig'?'Nee, één keer':v}</option>`).join('')}</select></div>
+      <div class="field"><label>Status</label>
+        <div class="segrow" id="statusRow">${[['backlog','Open'],['wacht_op','⏳ Wacht op'],['klaar','Klaar']].map(([s,label])=>`<button type="button" data-s="${s}" onclick="pickStatus('${s}')">${label}</button>`).join('')}</div>
+        <div class="statushelp" id="statusHelp"></div></div>
+      <div class="field"><label for="fBijlage">📎 Foto of document</label>
+        <input type="file" id="fBijlage" accept="image/*,.pdf">
+        ${veiligeUrl(t.bijlage_url) ? `<div style="margin-top:6px"><a href="${escapeHtml(t.bijlage_url)}" target="_blank" rel="noopener" style="color:var(--blue); font-size:13px">huidige bijlage bekijken</a></div>` : ''}</div>
+      <div class="field"><label for="fMail">📧 Mail toevoegen (.msg of .eml)</label>
+        <input type="file" id="fMail" accept=".eml,.msg,message/rfc822,application/vnd.ms-outlook">
+        <div class="statushelp" id="fMailInfo">Sla de mail op uit Outlook en kies hem hier. De mail wordt privé bewaard, alleen jouw account kan hem openen.</div>
+        <div id="fMailLijst"></div></div>
+      <div id="calLinkWrap"></div>
+    </details>
     <div class="sheet-actions">
-      ${id ? `<button class="btn danger" onclick="deleteTask('${id}',${isTeam})">Verwijder</button>` : ''}
+      ${id ? `<button class="btn danger" id="btnWisTask">Verwijder</button>` : ''}
       <button class="btn primary" id="btnSaveTask">Opslaan</button>
-    </div>
-    ${isTeam ? '<p id="teamTaskError" class="team-error" role="alert"></p>' : ''}
-  `);
-  window._taskStatus = t.status;
-  window._taskPrio = isTeam ? null : t.taaktype==='subtaak' ? (t.prioriteit==='delegeren' ? 'delegeren' : 'rest') : (t.prioriteit || null);
-  window._taskBijlageUrl = t.bijlage_url || '';
-  // Mails bij deze taak: bewaarde (t.mails) en nog te uploaden (bij Opslaan).
-  window._taskMails = Array.isArray(t.mails) ? t.mails.slice() : [];
-  window._taskMailsNieuw = [];
+    </div>`);
+  pickStatus(t.status==='bezig' ? 'backlog' : t.status);
+  const plekNu = koppelPlek(plek, id);
+  const herhaling = document.getElementById('fHerhaling');
+  const toonVast = ()=>{
+    const vast = herhaling.value !== 'eenmalig';
+    document.getElementById('plekVeld').classList.toggle('hidden', vast);
+    document.getElementById('vastUitleg').classList.toggle('hidden', !vast);
+  };
+  herhaling.addEventListener('change', toonVast); toonVast();
+
+  // Mails bij deze taak: bewaarde (mails) en nog te uploaden (nieuw, bij Opslaan).
+  const mails = Array.isArray(t.mails) ? t.mails.slice() : [], nieuw = [];
+  let bijlageUrl = t.bijlage_url || '';
   const mailLijstTonen = ()=>{
     const host = document.getElementById('fMailLijst');
     if(!host) return;
-    const rij = (m, i, nieuw) => `<div class="mail-rij"><span>📧 <b>${escapeHtml(m.onderwerp || m.naam || 'mail')}</b>${m.van?` · ${escapeHtml(m.van)}`:''}${nieuw?' <i>(wordt bewaard bij Opslaan)</i>':''}</span>
-      <span>${nieuw?'':`<button type="button" class="btn ghost" data-mail-open="${i}">📥 Openen</button>`}<button type="button" class="btn ghost" data-mail-weg="${nieuw?'n':'b'}${i}" aria-label="Loskoppelen">✕</button></span></div>`;
-    host.innerHTML = window._taskMails.map((m,i)=>rij(m,i,false)).join('') + window._taskMailsNieuw.map((x,i)=>rij(x.meta,i,true)).join('');
+    const rij = (m, i, isNieuw) => `<div class="mail-rij"><span>📧 <b>${escapeHtml(m.onderwerp || m.naam || 'mail')}</b>${m.van?` · ${escapeHtml(m.van)}`:''}${isNieuw?' <i>(wordt bewaard bij Opslaan)</i>':''}</span>
+      <span>${isNieuw?'':`<button type="button" class="btn ghost" data-mail-open="${i}">📥 Openen</button>`}<button type="button" class="btn ghost" data-mail-weg="${isNieuw?'n':'b'}${i}" aria-label="Loskoppelen">✕</button></span></div>`;
+    host.innerHTML = mails.map((m,i)=>rij(m,i,false)).join('') + nieuw.map((x,i)=>rij(x.meta,i,true)).join('');
     host.querySelectorAll('[data-mail-open]').forEach(b=>b.addEventListener('click', async ()=>{
-      const m = window._taskMails[Number(b.dataset.mailOpen)];
+      const m = mails[Number(b.dataset.mailOpen)];
       b.disabled = true;
       try{ await mailOpenen(m.pad, m.naam); }catch(e){ toast(e.message); }finally{ b.disabled = false; }
     }));
     host.querySelectorAll('[data-mail-weg]').forEach(b=>b.addEventListener('click', ()=>{
       const k = b.dataset.mailWeg, i = Number(k.slice(1));
-      if(k[0]==='n') window._taskMailsNieuw.splice(i,1);
-      else if(confirm('Deze mail loskoppelen van de taak? Het bestand blijft privé bewaard.')) window._taskMails.splice(i,1);
+      if(k[0]==='n') nieuw.splice(i,1);
+      else if(confirm('Deze mail loskoppelen van de taak? Het bestand blijft privé bewaard.')) mails.splice(i,1);
       mailLijstTonen();
     }));
   };
   mailLijstTonen();
   const mailInput = document.getElementById('fMail');
-  if(mailInput){
-    mailInput.addEventListener('change', async ()=>{
-      const file = mailInput.files[0];
-      const info = document.getElementById('fMailInfo');
-      if(!file) return;
-      if(file.size > MAIL_MAX_BYTES){ info.textContent = '⚠️ Deze mail is groter dan 25 MB.'; mailInput.value=''; return; }
-      // Ook als lezen mislukt bewaren we het origineel, zodat er niets verloren gaat.
-      const meta = { naam: file.name, onderwerp: file.name.replace(/\.(msg|eml)$/i,''), van:'', datum:null };
-      window._taskMailsNieuw.push({file, meta});
+  mailInput.addEventListener('change', async ()=>{
+    const file = mailInput.files[0];
+    const info = document.getElementById('fMailInfo');
+    if(!file) return;
+    if(file.size > MAIL_MAX_BYTES){ info.textContent = '⚠️ Deze mail is groter dan 25 MB.'; mailInput.value=''; return; }
+    // Ook als lezen mislukt bewaren we het origineel, zodat er niets verloren gaat.
+    const meta = { naam: file.name, onderwerp: file.name.replace(/\.(msg|eml)$/i,''), van:'', datum:null };
+    nieuw.push({file, meta});
+    mailLijstTonen();
+    try{
+      const m = await leesMail(file);
+      Object.assign(meta, { onderwerp: m.onderwerp || meta.onderwerp, van: m.van || '', datum: m.datum || null });
+      if(!mailInput.isConnected) return;
       mailLijstTonen();
-      try{
-        const m = await leesMail(file);
-        Object.assign(meta, { onderwerp: m.onderwerp || meta.onderwerp, van: m.van || '', datum: m.datum || null });
-        mailLijstTonen();
-        const titel = document.getElementById('fTitel');
-        if(!titel.value.trim() && m.onderwerp) titel.value = m.onderwerp.slice(0,120);
-        const wie = document.getElementById('fWie');
-        if(wie && !wie.value.trim() && m.van) wie.value = m.van.slice(0,120);
-        const notitie = document.getElementById('fNotitie');
-        notitie.value = [notitie.value.trim(), mailNotitieBlok(m)].filter(Boolean).join('\n\n');
-        info.textContent = `✅ Mail "${(m.onderwerp||'zonder onderwerp').slice(0,60)}" toegevoegd. Kies hieronder de datum waarop je ermee aan de slag gaat.`;
-        const dl = document.getElementById('fDeadline') || document.getElementById('fBelangrijkVanaf');
-        if(dl){ dl.scrollIntoView({behavior:'smooth', block:'center'}); dl.focus(); }
-      }catch(error){
-        console.error('WerkHub mail', error);
-        info.textContent = '⚠️ Mail lezen mislukt: ' + error.message + '. Het bestand wordt wel bewaard; zet zelf een titel en datum, of probeer hem als .eml.';
-      }finally{ mailInput.value = ''; }
-    });
-    if(metMail) setTimeout(()=>mailInput.click(), 50);
-  }
-  const teamTaskError=document.getElementById('teamTaskError');
-  if(isTeam){
-    Object.entries({fTitel:120,fWaar:200,fWie:120,fNotitie:2000}).forEach(([field,max])=>{
-      const input=document.getElementById(field);
-      input.maxLength=max;
-    });
-  }
-
-  const aiBtn = document.getElementById('btnAiHelp');
-  if(aiBtn) aiBtn.addEventListener('click', ()=>aiVulTaakIn(prefillTekst));
+      const titel = document.getElementById('fTitel');
+      if(!titel.value.trim() && m.onderwerp) titel.value = m.onderwerp.slice(0,120);
+      const wie = document.getElementById('fWie');
+      if(!wie.value.trim() && m.van) wie.value = m.van.slice(0,120);
+      const notitie = document.getElementById('fNotitie');
+      notitie.value = [notitie.value.trim(), mailNotitieBlok(m)].filter(Boolean).join('\n\n');
+      info.textContent = `✅ Mail "${(m.onderwerp||'zonder onderwerp').slice(0,60)}" toegevoegd. Kies bovenaan wanneer je ermee aan de slag gaat.`;
+      titel.scrollIntoView({behavior:'smooth', block:'center'});
+    }catch(error){
+      console.error('WerkHub mail', error);
+      info.textContent = '⚠️ Mail lezen mislukt: ' + error.message + '. Het bestand wordt wel bewaard; zet zelf een titel en datum, of probeer hem als .eml.';
+    }finally{ mailInput.value = ''; }
+  });
+  if(metMail) mailInput.click();
 
   function renderCalLink(){
-    const wrap = document.getElementById('calLinkWrap');
-    if(isTeam){wrap.textContent='Teamacties blijven in WerkHub. Eventuele bestaande algemene herinneringen bevatten geen taakinformatie.';return;}
-    if(t.taaktype==='subtaak'){wrap.textContent='';return;}
-    const datum = document.getElementById('fDeadline').value;
-    const begin = document.getElementById('fBeginTijd').value;
-    const eind = document.getElementById('fEindTijd').value;
-    if(!datum || !begin || !eind || eind <= begin){
-      wrap.innerHTML = '<p style="font-size:12px; color:var(--sub)">Voor Google Calendar: vul datum, begintijd en een latere eindtijd in. Geen automatische synchronisatie; stel de herinnering in Google zelf in.</p>';
-      return;
-    }
-    const titel = document.getElementById('fTitel').value.trim() || 'Taak';
-    const waar = document.getElementById('fWaar').value.trim();
-    const startStr = `${datum.replace(/-/g,'')}T${begin.replace(':','')}00`;
-    const eindDatumTijd = `${datum.replace(/-/g,'')}T${eind.replace(':','')}00`;
+    const w = x => document.getElementById(x).value.trim();
+    const wrap = document.getElementById('calLinkWrap'), datum = w('fDeadline'), begin = w('fBeginTijd'), eind = w('fEindTijd');
+    if(!datum || !begin || !eind || eind <= begin){ wrap.innerHTML = '<p class="hintje">Vul een datum, begintijd en eindtijd in om hem ook in Google Agenda te zetten.</p>'; return; }
     const url = new URL('https://calendar.google.com/calendar/render');
+    const kaal = datum.replace(/-/g,'');
     url.searchParams.set('action','TEMPLATE');
-    url.searchParams.set('text', titel);
-    url.searchParams.set('dates', `${startStr}/${eindDatumTijd}`);
-    if(waar) url.searchParams.set('location', waar);
+    url.searchParams.set('text', w('fTitel') || 'Taak');
+    url.searchParams.set('dates', `${kaal}T${begin.replace(':','')}00/${kaal}T${eind.replace(':','')}00`);
+    if(w('fWaar')) url.searchParams.set('location', w('fWaar'));
     url.searchParams.set('ctz','Europe/Amsterdam');
-    wrap.innerHTML = `<div class="field"><a class="btn ghost" style="display:block; text-align:center; text-decoration:none" href="${escapeHtml(url.toString())}" target="_blank" rel="noopener noreferrer">📅 Toevoegen aan Google Calendar</a><p style="font-size:12px; color:var(--sub)">Opent Google met titel, locatie en tijden. Controleer en sla daar op; geen automatische synchronisatie of ingestelde herinnering.</p></div>`;
+    wrap.innerHTML = `<a class="btn ghost" style="display:block; text-align:center; text-decoration:none" href="${escapeHtml(url.toString())}" target="_blank" rel="noopener noreferrer">📅 Zet in Google Agenda</a><p class="hintje" style="margin-top:6px">Opent Google; daar sla je hem zelf op.</p>`;
   }
-  ['fDeadline','fBeginTijd','fEindTijd','fTitel','fWaar'].forEach(elId=>{
-    document.getElementById(elId)?.addEventListener('input', renderCalLink);
-  });
+  ['fDeadline','fBeginTijd','fEindTijd','fTitel','fWaar'].forEach(x=>document.getElementById(x).addEventListener('input', renderCalLink));
   renderCalLink();
-  // Inplannen: laat zien wat er die dag al staat.
-  const planVeld = document.getElementById('fDeadline') ? 'fDeadline' : 'fBelangrijkVanaf';
-  let planTimer = null;
-  const planNu = ()=>{ clearTimeout(planTimer); planTimer = setTimeout(()=>planCheck(planVeld, id).catch(e=>console.error('planCheck', e)), 150); };
-  ['fDeadline','fBelangrijkVanaf','fBeginTijd','fEindTijd'].forEach(elId=>document.getElementById(elId)?.addEventListener('input', planNu));
-  if(document.getElementById(planVeld)?.value) planNu();
 
-  const dezeKeerBtn = document.getElementById('btnDezeKeerGedaan');
-  if(dezeKeerBtn) dezeKeerBtn.addEventListener('click', async ()=>{
+  document.getElementById('btnDezeKeerGedaan')?.addEventListener('click', async ()=>{
     closeSheet();
-    try{ if(await vasteTaakGedaan(t)) loadProjecten(); }catch(error){ toast('Afvinken mislukt: '+(error.message||error)); }
+    try{ if(await vasteTaakGedaan(t)) loadTaken(); }catch(error){ toast('Afvinken mislukt: '+(error.message||error)); }
   });
+  document.getElementById('btnWisTask')?.addEventListener('click', e=>wisTaak('work_tasks', t, e.target));
 
-  document.getElementById('btnSaveTask').addEventListener('click', async ()=>{
-    const btn = document.getElementById('btnSaveTask');
+  const btn = document.getElementById('btnSaveTask');
+  btn.addEventListener('click', async ()=>{
     if(btn.disabled) return;
-    const beginTijd = document.getElementById('fBeginTijd')?.value || '';
-    const eindTijd = document.getElementById('fEindTijd')?.value || '';
-    if(beginTijd && !document.getElementById('fDeadline')?.value){ toast('Vul een datum in bij de begintijd'); return; }
-    if(eindTijd && !beginTijd){ toast('Vul ook een begintijd in bij een eindtijd'); return; }
-    if(beginTijd && eindTijd && eindTijd <= beginTijd){ toast('Eindtijd moet na de begintijd liggen (zelfde dag)'); return; }
+    const w = leesWanneer();
+    if(!w) return;
+    const veld = x => document.getElementById(x).value.trim();
+    const vast = herhaling.value !== 'eenmalig', p = plekNu();
     const payload = {
-      project, titel: document.getElementById('fTitel').value.trim(),
-      waar: document.getElementById('fWaar').value.trim(),
-      wie: document.getElementById('fWie').value.trim(),
-      deadline: document.getElementById('fDeadline')?.value || null,
-      status: window._taskStatus === 'bezig' ? 'backlog' : window._taskStatus,
-      notitie: document.getElementById('fNotitie').value.trim(),
-      bijlage_url: window._taskBijlageUrl,
-      updated_at: new Date().toISOString()
+      project:'pwn', titel:veld('fTitel'), waar:veld('fWaar'), wie:veld('fWie'), notitie:veld('fNotitie'),
+      status:window._taskStatus, herhaling:herhaling.value, deadline:w.datum, begin_tijd:w.begin, eind_tijd:w.eind,
+      taaktype: !vast && p==='rest' ? 'subtaak' : 'taak',
+      prioriteit: vast ? (t.prioriteit==='delegeren' ? 'urgent' : t.prioriteit || null) : {doen:'urgent', gepland:'belangrijk', rest:null}[p],
+      updated_at:new Date().toISOString()
     };
     if(!payload.titel){ toast('Vul iets in bij "Wat"'); return; }
-    if(!isTeam && (t.taaktype==='subtaak' || t.taaktype!==undefined)) payload.taaktype = t.taaktype || 'taak';
-    if(!isTeam && t.taaktype==='subtaak') payload.prioriteit = window._taskPrio==='delegeren' ? 'delegeren' : null;
-    else if(!isTeam && window._taskPrio) payload.prioriteit = window._taskPrio;
-    const herhalingEl = document.getElementById('fHerhaling');
-    const herhaling = herhalingEl ? herhalingEl.value : 'eenmalig';
-    // Only send herhaling when used, so the app keeps working before TAKEN-HERHALING-MIGRATIE.sql.
-    const herhalingMeesturen = !isTeam && (herhaling !== 'eenmalig' || (id && t.herhaling !== undefined));
-    if(herhalingMeesturen) payload.herhaling = herhaling;
+    if(t.belangrijk_vanaf) payload.belangrijk_vanaf = null; // oude subtaakdatum staat nu gewoon bij Wanneer
     // Datum met de hand aangepast? Dan is dat de nieuwe ritmedag.
     if(id && t.ritme_datum && payload.deadline !== (t.deadline||null)) payload.ritme_datum = null;
-    const belangrijkVanafEl = document.getElementById('fBelangrijkVanaf');
-    if(!isTeam && belangrijkVanafEl && (belangrijkVanafEl.value || t.belangrijk_vanaf)) payload.belangrijk_vanaf = belangrijkVanafEl.value || null;
-    if(isTeam){
-      try{
-        validateTeamTask(payload);
-        payload.team_id = linkedTeamId;
-      }catch(error){
-        teamTaskError.textContent=error.message;return;
-      }
-    }
-    // Keep untimed tasks writable before the optional time-column migration.
-    const tijdenMeesturen = !!beginTijd || !!eindTijd || (id && (t.begin_tijd || t.eind_tijd));
-    if(tijdenMeesturen){
-      payload.begin_tijd = beginTijd || null;
-      payload.eind_tijd = eindTijd || null;
-    }
     btn.disabled = true;
     try{
-      const fileInput = document.getElementById('fBijlage');
-      if(fileInput && fileInput.files[0]){
+      Object.assign(payload, await leesHerinnering(t.herinner_at));
+      const bestand = document.getElementById('fBijlage').files[0];
+      if(bestand){
         toast('Bijlage uploaden…');
-        payload.bijlage_url = await uploadFoto(fileInput.files[0]);
-        window._taskBijlageUrl = payload.bijlage_url;
+        bijlageUrl = await uploadFoto(bestand);
+        document.getElementById('fBijlage').value = '';
       }
-      if(!isTeam && (window._taskMailsNieuw.length || window._taskMails.length || (id && Array.isArray(t.mails) && t.mails.length))){
-        if(window._taskMailsNieuw.length) toast('Mail privé bewaren…');
-        while(window._taskMailsNieuw.length){
-          const x = window._taskMailsNieuw[0];
-          window._taskMails.push(await mailBewaar(x.file, x.meta));
-          window._taskMailsNieuw.shift();
-        }
-        payload.mails = window._taskMails;
-      }
+      payload.bijlage_url = bijlageUrl;
+      if(nieuw.length) toast('Mail privé bewaren…');
+      while(nieuw.length){ mails.push(await mailBewaar(nieuw[0].file, nieuw[0].meta)); nieuw.shift(); }
+      if(mails.length || (t.mails||[]).length) payload.mails = mails;
       if(id){
-        const rows=await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify(payload)});
-        if(isTeam && (!Array.isArray(rows) || rows.length!==1)) throw new Error('Geen teamactie gewijzigd; controleer toegang en laad opnieuw');
-      }else{
-        const rows=await sb('work_tasks', {method:'POST', body: JSON.stringify(payload)});
-        if(isTeam && (!Array.isArray(rows) || rows.length!==1)) throw new Error('Geen teamactie opgeslagen; controleer toegang en laad opnieuw');
-        if(dumpId) await sb(`work_items?id=eq.${dumpId}`, {method:'PATCH', body: JSON.stringify({gesorteerd:true})});
-      }
-    }catch(err){
-      const msg = (err && err.message) || '';
-      if(isTeam) teamTaskError.textContent='Opslaan mislukt: '+(msg || 'onbekende fout');
-      if(tijdenMeesturen && /(?:begin_tijd|eind_tijd)/i.test(msg) && /(?:does not exist|could not find|schema cache)/i.test(msg)){
-        toast('Kan tijd niet opslaan: voer eerst TAAKTIJDEN-MIGRATIE.sql uit in Supabase.');
-      }else if(herhalingMeesturen && /herhaling/i.test(msg) && /(?:does not exist|could not find|schema cache)/i.test(msg)){
-        toast('Kan vaste taak niet opslaan: voer eerst TAKEN-HERHALING-MIGRATIE.sql uit in Supabase.');
-      }else if(payload.taaktype==='subtaak' && /taaktype/i.test(msg) && /(?:does not exist|could not find|schema cache)/i.test(msg)){
-        toast('Kan subtaak niet opslaan: voer eerst TAKEN-SUBTAKEN-MIGRATIE.sql uit in Supabase.');
-      }else{
-        toast('Opslaan mislukt: ' + (msg || 'onbekende fout'));
-      }
-      return;
-    }finally{
-      btn.disabled = false;
-    }
-    if(!isTeam || btn.isConnected) closeSheet();
-    toast('Opgeslagen');
-    if(isTeam) loadTeam();
-    else { loadProjecten(); loadDumpSubtaken(); }
+        const rows = await sb(`work_tasks?id=eq.${id}`, {method:'PATCH', body: JSON.stringify(payload)});
+        if(!rows?.length) throw new Error('deze taak bestaat niet meer');
+      }else await maakRij('work_tasks', payload);
+    }catch(error){ toast('Opslaan mislukt: ' + (error.message || 'onbekende fout')); btn.disabled = false; return; }
+    planBron = null;
+    closeSheet(); toast('Opgeslagen'); loadTaken();
   });
 }
-function pickPrio(p){
-  window._taskPrio = p;
-  document.querySelectorAll('#prioRow button').forEach(b=>b.classList.toggle('sel', b.dataset.p===p));
+
+// Privétaak: zelfde scherm, maar bewaard bij NotitieHub. Stappen en kooplijst bewerk je daar.
+function openPriveTaak(id){
+  const t = taakData.prive.find(x=>x.id === id);
+  if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
+  const extra = [Array.isArray(t.stappen) && t.stappen.length ? `${t.stappen.length} stappen` : '', t.kopen ? `kopen: ${t.kopen}` : ''].filter(Boolean).join(' · ');
+  openSheet(`
+    <button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
+    <h2>🏠 Privétaak</h2>
+    <div class="field"><label for="fTitel">Wat</label><input type="text" id="fTitel" maxlength="300" value="${escapeHtml(t.titel)}"></div>
+    ${wanneerVelden(t.datum, t.tijd, null)}
+    ${plekVeld(t.prioriteit || 'gepland')}
+    ${extra ? `<p class="hintje">In NotitieHub: ${escapeHtml(extra)}</p>` : ''}
+    <details class="meer"><summary>Meer</summary>${herinnerVeld(t.herinner_at)}
+      <div class="field"><label for="fNotitie">Notitie</label><textarea id="fNotitie" maxlength="4000">${escapeHtml(t.notitie||'')}</textarea></div></details>
+    <div class="sheet-actions"><button class="btn danger" id="btnWisTask">Verwijder</button><button class="btn primary" id="btnSaveTask">Opslaan</button></div>`);
+  const plekNu = koppelPlek(t.prioriteit || 'gepland', id);
+  document.getElementById('btnWisTask').addEventListener('click', e=>wisTaak('nh_taken', t, e.target));
+  const btn = document.getElementById('btnSaveTask');
+  btn.addEventListener('click', async ()=>{
+    const w = leesWanneer(), titel = document.getElementById('fTitel').value.trim();
+    if(!w) return;
+    if(!titel){ toast('Vul iets in bij "Wat"'); return; }
+    btn.disabled = true;
+    try{
+      const rows = await patchPrive(id, {titel, notitie:document.getElementById('fNotitie').value.trim(), datum:w.datum, tijd:w.begin, prioriteit:plekNu(), ...await leesHerinnering(t.herinner_at)});
+      if(!rows?.length) throw new Error('deze taak bestaat niet meer');
+    }catch(error){ toast('Opslaan mislukt: ' + error.message); btn.disabled = false; return; }
+    planBron = null;
+    closeSheet(); toast('Opgeslagen'); loadTaken();
+  });
 }
 function pickStatus(s){
   window._taskStatus = s;
   document.querySelectorAll('#statusRow button').forEach(b=>b.classList.toggle('sel', b.dataset.s===s));
   const help = document.getElementById('statusHelp');
-  if(help) help.textContent = statusUitleg[s] || '';
+  if(help) help.textContent = s==='backlog' ? '' : statusUitleg[s] || '';
 }
-async function deleteTask(id, linked=false){
+// Verwijderen met Ongedaan: zet de hele regel precies zo terug.
+async function wisTaak(tabel, t, knop){
+  knop.disabled = true;
   try{
-    const rows=await sb(`work_tasks?id=eq.${id}`, {method:'DELETE'});
-    if(linked && (!Array.isArray(rows) || rows.length!==1)) throw new Error('Geen teamactie verwijderd; controleer toegang en laad opnieuw');
-  }catch(error){
-    toast('Verwijderen mislukt: '+error.message);
-    if(linked) document.getElementById('teamTaskError').textContent='Verwijderen mislukt: '+error.message;
-    return;
-  }
-  closeSheet(); toast('Verwijderd');
-  if(linked) loadTeam();
-  else { loadProjecten(); loadDumpSubtaken(); }
-}
-
-async function aiVulTaakIn(tekst){
-  const box = document.getElementById('aiHelpBox');
-  box.innerHTML = '⏳ Bezig met analyseren…';
-  try{
-    const data = await aiMessages({
-      model: AI_MODEL, max_tokens: 1024, output_config: AI_OPTS,
-      system: `Vandaag is ${isoDatum(new Date())}. Je haalt uit een korte Nederlandse werknotitie de velden Waar (locatie of URL), Wie (contactpersoon of bedrijf), Deadline (datum in formaat YYYY-MM-DD, alleen als expliciet genoemd of duidelijk afleidbaar, anders leeg), een korte titel (max 6 woorden) en prioriteit: "urgent" als het zo snel mogelijk moet én belangrijk is (vandaag/morgen, storing, iemand wacht), anders "belangrijk". Antwoord UITSLUITEND met geldige JSON: {"titel":"...","waar":"...","wie":"...","deadline":"...","prioriteit":"urgent|belangrijk"}. Onbekende velden: lege string.`,
-      messages:[{role:'user', content: tekst.slice(0,500)}]
-    });
-    const raw = aiTekst(data) || '{}';
-    const parsed = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] || '{}');
-    if(parsed.titel) document.getElementById('fTitel').value = parsed.titel;
-    if(parsed.waar) document.getElementById('fWaar').value = parsed.waar;
-    if(parsed.wie) document.getElementById('fWie').value = parsed.wie;
-    if(parsed.deadline) document.getElementById('fDeadline').value = parsed.deadline;
-    if(parsed.prioriteit==='urgent' || parsed.prioriteit==='belangrijk') pickPrio(parsed.prioriteit);
-    box.innerHTML = '✅ Velden ingevuld — check en pas aan waar nodig.';
-  }catch(e){
-    box.innerHTML = '⚠️ AI-hulp lukte niet. Vul handmatig in.';
-  }
+    const rows = await sb(`${tabel}?id=eq.${t.id}`, {method:'DELETE'});
+    if(Array.isArray(rows) && rows[0]) t = rows[0];
+  }catch(error){ toast('Verwijderen mislukt: '+error.message); knop.disabled = false; return; }
+  planBron = null;
+  closeSheet(); loadTaken();
+  toastActie('🗑 Verwijderd', 'Ongedaan', async ()=>{ await sb(tabel, {method:'POST', body:JSON.stringify([t])}); loadTaken(); });
 }

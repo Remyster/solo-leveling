@@ -49,7 +49,7 @@ async function openReminderSettings(){
         </div>`).join('')}
         <div class="field"><label><input type="checkbox" id="rTgTask"> Taken overdag naar de werk-telefoon: 5 tot 20 minuten van tevoren (ma–vr), met ✅ Klaar en ⏰ Later (ook herinneringen uit je lijstjes)</label></div>
         <div class="field"><label><input type="checkbox" id="rTgDaily"> Overzicht voor morgen om 20:00 naar de privé-telefoon</label></div>
-        <p style="font-size:12px">Stuur je de bot een bericht, vanaf welke telefoon ook, dan komt het in je Dump. Is er maar één telefoon gekoppeld, dan komt alles daar.</p>
+        <p style="font-size:12px">Stuur je de bot een bericht, vanaf welke telefoon ook, dan komt het bij Taken in Nog te sorteren. Is er maar één telefoon gekoppeld, dan komt alles daar.</p>
         <div class="sheet-actions"><button class="btn ghost" id="tgOpnieuw">Andere bot instellen</button></div>
       </div>
     </div>

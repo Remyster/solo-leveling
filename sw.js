@@ -1,19 +1,21 @@
 // WerkHub: offline-shell en pushmeldingen, geen API-caching.
-const CACHE = 'werkhub-v55';
+const CACHE = 'werkhub-v56';
 const ASSETS = [
   './',
   './index.html',
   './werkhub.css',
   './js/kern.js',
+  './js/agenda.js',
+  './js/inspreken.js',
   './js/dump.js',
   './js/docs.js',
   './js/mail.js',
   './js/projecten.js',
+  './js/taken.js',
   './js/vandaag.js',
   './js/uren.js',
   './js/ritten.js',
   './js/instellingen.js',
-  './js/team.js',
   './js/start.js',
   './seizoen.js',
   './manifest.json',
@@ -94,7 +96,7 @@ self.addEventListener('push', e => {
       return;
     }
     const target = new URL('./index.html', self.registration.scope);
-    target.searchParams.set('tab', payload.tab === 'dump' ? 'dump' : 'projecten');
+    target.searchParams.set('tab', payload.tab === 'docs' ? 'docs' : 'taken');
     await self.registration.showNotification('WerkHub', {
       body: payload.body || 'Open WerkHub voor je planning.',
       icon: './icon-192.png',
@@ -108,7 +110,7 @@ self.addEventListener('push', e => {
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil((async () => {
-    const fallback = new URL('./index.html?tab=projecten', self.registration.scope);
+    const fallback = new URL('./index.html?tab=taken', self.registration.scope);
     const requested = new URL(e.notification.data?.url || fallback.href, self.registration.scope);
     const url = requested.origin === fallback.origin && requested.pathname === fallback.pathname
       ? requested.href : fallback.href;

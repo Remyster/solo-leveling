@@ -7,7 +7,7 @@ async function boot(){
     document.getElementById('appMain').classList.remove('hidden');
     document.getElementById('appNav').classList.remove('hidden');
     const requestedTab = new URL(location.href).searchParams.get('tab');
-    if(requestedTab && tabs.includes(requestedTab)) switchTab(requestedTab);
+    if(requestedTab && (tabs.includes(requestedTab) || OUDE_TABS[requestedTab])) switchTab(requestedTab);
     else loadVandaag();
   }else{
     document.getElementById('loginGate').classList.remove('hidden');

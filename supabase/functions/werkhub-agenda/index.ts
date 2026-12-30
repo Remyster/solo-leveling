@@ -10,7 +10,8 @@
 //   APP_ORIGIN        (bestaat al) bijv. https://remyster.github.io
 import ICAL from "npm:ical.js@2.1.0";
 
-const MAX_DAYS = 31;
+const MAX_DAYS = 90;
+const MAX_ITEMS = 1500;
 const CACHE_MS = 5 * 60 * 1000;
 const cache = new Map<string, { at: number; text: string }>();
 
@@ -72,7 +73,7 @@ export function expand(text: string, name: string, from: Date, to: Date) {
     }
     const iterator = event.iterator();
     let next, guard = 0;
-    while ((next = iterator.next()) && guard++ < 2000) {
+    while ((next = iterator.next()) && guard++ < 6000) {
       if (next.toJSDate().getTime() >= toTime) break;
       const details = event.getOccurrenceDetails(next);
       if (details.item.component.getFirstPropertyValue("status") === "CANCELLED") continue;
@@ -155,7 +156,9 @@ async function handle(req: Request) {
     catch (error) { errors.push(`${source.name}: ${(error as Error).message}`); }
   }
   items.sort((a, b) => a.start.localeCompare(b.start));
-  return json(200, { items: items.slice(0, 300), errors, calendars: sources.map((s) => s.name) }, appOrigin);
+  // 'tot' en 'afgekapt' laten de app eerlijk zeggen wat hij niet kan zien.
+  return json(200, { items: items.slice(0, MAX_ITEMS), errors, calendars: sources.map((s) => s.name),
+    tot: to.toISOString(), afgekapt: items.length > MAX_ITEMS }, appOrigin);
 }
 
 if (typeof Deno !== "undefined") Deno.serve((req) => handle(req).catch((error) => {

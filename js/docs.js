@@ -699,8 +699,3 @@ async function deleteDoc(id){
   closeSheet(); toast('Verwijderd'); loadDocs();
 }
 
-async function dumpNaarProject(id){
-  const items = await sb(`work_items?id=eq.${id}`);
-  const item = items[0];
-  openTaskSheet(null, 'pwn', item.tekst, item.id);
-}

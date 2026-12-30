@@ -232,25 +232,28 @@ function toastActie(msg, label, actie){
 function toast(msg){
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'), 1800);
+  clearTimeout(toastActieTimer); // anders haalt een oude melding straks de knop Ongedaan weg
+  toastActieTimer = setTimeout(()=>t.classList.remove('show'), 1800);
 }
 
 // ============ TABS ============
-const tabs = ['vandaag','dump','docs','projecten','team','ritten'];
+const tabs = ['vandaag','taken','docs','ritten'];
+// Oude links uit Telegram, mail en pushmeldingen blijven werken.
+const OUDE_TABS = {dump:'taken', projecten:'taken', pwn:'taken', team:'taken', kopen:'docs'};
 document.querySelectorAll('nav.tabs button').forEach(btn=>{
   btn.addEventListener('click', ()=>switchTab(btn.dataset.tab));
 });
-function switchTab(name){
+function switchTab(naam){
+  const name = OUDE_TABS[naam] || naam;
+  if(!tabs.includes(name)) return;
   tabs.forEach(t=>{
     document.getElementById('tab-'+t).classList.toggle('hidden', t!==name);
   });
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
-  document.getElementById('fabDump').classList.toggle('hidden', name!=='dump');
+  if(name!=='taken') sluitMelding();
   if(name==='vandaag') loadVandaag();
-  if(name==='dump') loadDump();
+  if(name==='taken') loadTaken();
   if(name==='docs'){ loadKopen(); loadDocs(); }
-  if(name==='projecten') loadProjecten();
-  if(name==='team') loadTeam();
   if(name==='ritten') loadRitten();
 }
 

@@ -47,35 +47,41 @@ html.app-in-frame .app-wissel{display:none}
   <!-- ===== TAB: VANDAAG ===== -->
   <section id="tab-vandaag">
     <div class="nu-doen hidden" id="nuDoen" aria-live="polite"></div>
-    <div class="widget" id="widgetBox">
-      <div class="row"><span class="ico">⏰</span><div><div class="lbl">Volgende deadline</div><div class="val" id="wDeadline">–</div></div></div>
-      <div class="row"><span class="ico">✅</span><div><div class="lbl">Mee bezig</div><div class="val" id="wActief">–</div></div></div>
-      <div class="row"><span class="ico">🧩</span><div><div class="lbl">Subtaken voor tussendoor</div><div class="val" id="wSubtaken">–</div></div><button class="today-action" data-go="projecten">Open</button></div>
-      <div class="row"><span class="ico">📥</span><div><div class="lbl">Dump: nog te sorteren</div><div class="val" id="wUrgent">–</div></div><button class="today-action" data-go="dump">Sorteer</button></div>
-    </div>
+    <button type="button" class="vd-sorteren hidden" id="vandaagSorteren" data-go="taken"></button>
 
-    <h2>📅 Werkagenda</h2>
+    <h2 class="vd-kop">📅 Agenda<i>2 dagen</i></h2>
     <div class="card" id="agendaCard">
       <div id="agendaLijst"><p class="agenda-leeg">Agenda laden…</p></div>
+      <button type="button" class="ag-meer" onclick="openAgendaVerder()">Verder kijken ›</button>
       <div class="agenda-voet"><span id="agendaStatus"></span><button class="today-action" type="button" onclick="loadAgenda(true)">Ververs</button><a class="today-action" href="https://calendar.google.com/" target="_blank" rel="noopener noreferrer">Google ↗</a></div>
     </div>
-
   </section>
 
-  <!-- ===== TAB: DUMP ===== -->
-  <section id="tab-dump" class="hidden">
-    <div class="dumpbtns">
-      <button id="dumpTekst"><span class="emoji">📝</span>Tekst</button>
-      <button id="dumpSpraak"><span class="emoji">🎙️</span>Spraak</button>
-      <button id="dumpLink"><span class="emoji">🔗</span>Link</button>
-      <button id="dumpFoto"><span class="emoji">📷</span>Foto</button>
+  <!-- ===== TAB: TAKEN (Dump + PWN taken, v56) ===== -->
+  <section id="tab-taken" class="hidden">
+    <div class="tk-schakel" id="takenSchakel" role="group" aria-label="Wat wil je zien?">
+      <button type="button" data-s="werk" class="sel" aria-pressed="true">Werk</button>
+      <button type="button" data-s="prive" aria-pressed="false">Privé</button>
+      <button type="button" data-s="alles" aria-pressed="false">Alles</button>
+    </div>
+    <div class="inv">
+      <div class="inv-boven">
+        <textarea id="invTekst" rows="1" maxlength="4000" enterkeyhint="send" aria-label="Wat moet je onthouden?" placeholder="Wat moet je onthouden?"></textarea>
+        <button type="button" class="inv-rond" id="invMic" aria-label="Inspreken">🎤</button>
+        <button type="button" class="inv-rond hidden" id="invStuur" aria-label="Opslaan">➤</button>
+      </div>
+      <button type="button" class="inv-chip hidden" id="invFotoChip">📷 foto erbij ✕</button>
+      <div class="field inv-herinner hidden" id="invHerinnerRij"><label for="invHerinner">⏰ Herinner me op</label><input type="datetime-local" id="invHerinner"></div>
+      <div class="inv-onder">
+        <button type="button" id="invFoto">📷 Foto</button>
+        <button type="button" id="invLink">🔗 Link</button>
+        <button type="button" id="invMail">📧 Mail</button>
+        <button type="button" id="invHerinnerKnop">⏰ Herinner</button>
+      </div>
+      <p class="inv-status" id="invStatus" role="status"></p>
     </div>
     <input type="file" id="fotoInput" accept="image/*" capture="environment" class="hidden">
-    <p class="hintje">Gooi het erin. AI stelt voor waar het hoort: een taak (PWN taken), iets om te kopen (Kopen/Offertes) of een notitie (📥 Dump notities in de Werkplek). Jij tikt ✓. Wat hier blijft staan heeft nog geen plek.</p>
-    <details class="statuscol" id="dumpTeSorteren" open>
-      <summary><span>📥 Nog te sorteren<span class="uitleg">Leeg = alles verwerkt.</span></span><span class="telling" id="dumpTeSorterenTelling"></span></summary>
-      <div class="inhoud" id="dumpList"><div class="empty-state">Laden…</div></div>
-    </details>
+    <div id="takenLijst"></div>
   </section>
 
   <!-- ===== TAB: OFFERTES/BONNEN/BESTELLINGEN ===== -->
@@ -106,46 +112,6 @@ html.app-in-frame .app-wissel{display:none}
     </div>
     <input type="file" id="scanInput" accept="image/*" capture="environment" class="hidden">
     <input type="file" id="fileInput" accept="image/*,application/pdf,.pdf" class="hidden">
-  </section>
-
-  <!-- ===== TAB: PWN ===== -->
-  <section id="tab-projecten" class="hidden">
-    <div id="projLists"></div>
-  </section>
-
-  <!-- ===== TAB: TEAM / PRET ===== -->
-  <section id="tab-team" class="hidden">
-    <form class="card tm-snel" id="teamSnelForm" autocomplete="off">
-      <div class="tm-soorten" role="group" aria-label="Wat voeg je toe?">
-        <button type="button" data-team-nieuw="vraag">❓ Vraag</button>
-        <button type="button" data-team-nieuw="idee">💡 Idee</button>
-        <button type="button" data-team-nieuw="notitie">📝 Notitie</button>
-        <button type="button" data-team-nieuw="moment">📅 Moment</button>
-      </div>
-      <div class="tm-snelrij">
-        <input type="text" id="teamSnelTekst" maxlength="2000" enterkeyhint="done" aria-label="Typ en druk op Enter">
-        <button class="btn primary" type="submit" id="teamSnelBtn" aria-label="Toevoegen">+</button>
-      </div>
-    </form>
-    <div class="filterrow tm-filters" id="teamFilters" aria-label="Laat zien">
-      <button data-team-filter="alles" class="sel">Alles <span class="n"></span></button>
-      <button data-team-filter="vraag">❓ <span class="n"></span></button>
-      <button data-team-filter="idee">💡 <span class="n"></span></button>
-      <button data-team-filter="notitie">📝 <span class="n"></span></button>
-      <button data-team-filter="moment">📅 <span class="n"></span></button>
-      <button data-team-filter="acties">✅ <span class="n"></span></button>
-    </div>
-    <div id="teamList" aria-live="polite"></div>
-    <details class="card team-praat">
-      <summary class="team-praat-kop">💬 Sparren: wat speelt er?</summary>
-      <textarea id="teamPraatTekst" maxlength="4000" placeholder="Bijv. ik wil iets doen voor de kerst, maar weet niet wat."></textarea>
-      <div class="team-actions">
-        <button class="btn primary" id="teamPraatGo">✨ Reageer</button>
-        <button class="btn ghost" id="teamPraatSpraak" aria-label="Inspreken">🎤</button>
-      </div>
-      <p id="teamPraatStatus" class="hintje" role="status"></p>
-      <div id="teamGesprek" aria-live="polite"></div>
-    </details>
   </section>
 
   <!-- ===== TAB: RITTEN (stops lease-auto) ===== -->
@@ -179,14 +145,12 @@ html.app-in-frame .app-wissel{display:none}
 
 </main>
 
-<button class="fab hidden" id="fabDump">+</button>
+<div class="tk-melding hidden" id="takenMelding" role="status"></div>
 
 <nav class="tabs hidden" id="appNav">
   <button data-tab="vandaag" class="active"><span class="emoji">🌗</span>Vandaag</button>
-  <button data-tab="dump"><span class="emoji">📥</span>Dump</button>
+  <button data-tab="taken"><span class="emoji">✅</span>Taken</button>
   <button data-tab="docs"><span class="emoji">🧾</span>Kopen/Offertes</button>
-  <button data-tab="projecten"><span class="emoji">🔧</span>PWN taken</button>
-  <button data-tab="team"><span class="emoji">🤝</span>Team</button>
   <button data-tab="ritten"><span class="emoji">🚗</span>Ritten</button>
 </nav>
 
@@ -199,15 +163,17 @@ const SB_URL = 'https://mdslvdrsggpksqrbtwci.supabase.co';
 const SB_KEY = 'sb_publishable_up1OFNJ06uqTvpzLo9YNkQ_2u6IvSXj';
 </script>
 <script src="./js/kern.js"></script>
+<script src="./js/agenda.js"></script>
+<script src="./js/inspreken.js"></script>
 <script src="./js/dump.js"></script>
 <script src="./js/docs.js"></script>
 <script src="./js/mail.js"></script>
 <script src="./js/projecten.js"></script>
+<script src="./js/taken.js"></script>
 <script src="./js/vandaag.js"></script>
 <script src="./js/uren.js"></script>
 <script src="./js/ritten.js"></script>
 <script src="./js/instellingen.js"></script>
-<script src="./js/team.js"></script>
 <script src="./js/start.js"></script>
 <script src="./seizoen.js" data-app="werkhub" data-titel="header.top h1" data-voor=".gearbtn"></script>
 </body>

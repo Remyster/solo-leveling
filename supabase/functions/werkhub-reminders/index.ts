@@ -116,12 +116,16 @@ const short = (value, max = 90) => {
 // Haalt de taak, het lijstje of de planning van morgen op, zodat mail en push de naam tonen.
 // Teamacties (team_id) blijven bewust neutraal: daar staan geen namen of details in.
 async function details(job) {
+  if (job.nh_id) {
+    const rows = await database(`nh_taken?id=eq.${job.nh_id}&select=titel,datum,tijd`);
+    return { prive: rows[0] || null };
+  }
   if (job.task_id) {
     const rows = await database(`work_tasks?id=eq.${job.task_id}&select=titel,waar,begin_tijd,eind_tijd,deadline,team_id`);
     return { task: rows[0] || null };
   }
   if (job.item_id) {
-    const rows = await database(`work_items?id=eq.${job.item_id}&select=tekst`);
+    const rows = await database(`work_items?id=eq.${job.item_id}&select=tekst,categorie`);
     return { item: rows[0] || null };
   }
   if (job.kind === "daily_email" || job.kind === "daily_telegram") {
@@ -132,17 +136,29 @@ async function details(job) {
   return {};
 }
 
+const itemTab = info => info.item?.categorie === "kopen" ? "docs" : "taken";
+// Herinnering op een zelf gekozen moment (v56), bij een werktaak of een privétaak.
+const isHerinner = kind => kind.startsWith("herinner_");
+
 function message(kind, info = {}) {
+  if (isHerinner(kind)) {
+    const task = info.task || info.prive;
+    const titel = short(task?.titel, 200) || "Je hebt een herinnering ingesteld.";
+    const datum = task?.deadline || task?.datum, tijd = task?.begin_tijd || task?.tijd;
+    const extra = [datum ? `📅 ${dayLabel(datum)}${tijd ? ` om ${hhmm(tijd)}` : ""}` : "",
+      task?.waar ? `📍 ${short(task.waar, 120)}` : ""].filter(Boolean).join("\n");
+    return { title: `🔔 ${short(titel, 70)}`, text: `${titel}${extra ? `\n${extra}` : ""}\n\nOpen in WerkHub: ${APP_URL}?tab=taken` };
+  }
   if (kind === "item_email" || kind === "item_push" || kind === "item_telegram") {
     const text = short(info.item?.tekst, 300);
     return {
       title: text ? `🔔 ${short(text, 70)}` : "WerkHub: herinnering aan je lijstje",
-      text: `${text || "Je hebt een herinnering ingesteld bij een notitie."}\n\nOpen je lijstjes: ${APP_URL}?tab=dump`,
+      text: `${text || "Je hebt een herinnering ingesteld bij een notitie."}\n\nOpen in WerkHub: ${APP_URL}?tab=${itemTab(info)}`,
     };
   }
   if (kind === "test_email" || kind === "test_push" || kind === "test_telegram") return {
     title: "WerkHub: testherinnering",
-    text: `Dit is een test, geen geplande taakherinnering. ${APP_URL}?tab=projecten`,
+    text: `Dit is een test, geen geplande taakherinnering. ${APP_URL}?tab=taken`,
   };
   if (kind === "daily_email" || kind === "daily_telegram") {
     const tasks = info.tasks || [];
@@ -155,18 +171,18 @@ function message(kind, info = {}) {
     });
     return {
       title: tasks.length ? `📅 Morgen: ${tasks.length === 1 ? (tasks[0].team_id ? "1 taak" : short(tasks[0].titel, 60)) : `${tasks.length} taken`}` : "📅 Morgen: niks gepland",
-      text: `Planning voor ${dayLabel(date)}:\n\n${lines.length ? lines.join("\n") : "Geen taken met deze datum."}\n\nControleer ook je echte agenda.\nOpen in WerkHub: ${APP_URL}?tab=projecten&datum=${date}`,
+      text: `Planning voor ${dayLabel(date)}:\n\n${lines.length ? lines.join("\n") : "Geen taken met deze datum."}\n\nControleer ook je echte agenda.\nOpen in WerkHub: ${APP_URL}?tab=taken&datum=${date}`,
     };
   }
   const task = info.task;
   if (!task || task.team_id) return {
     title: "⏰ WerkHub: een taak begint over 45 minuten",
-    text: `Een geplande taak begint binnenkort. Open WerkHub voor de details. ${APP_URL}?tab=projecten`,
+    text: `Een geplande taak begint binnenkort. Open WerkHub voor de details. ${APP_URL}?tab=taken`,
   };
   const when = `${hhmm(task.begin_tijd)}${task.eind_tijd ? `–${hhmm(task.eind_tijd)}` : ""}`;
   return {
     title: `⏰ ${hhmm(task.begin_tijd)} ${short(task.titel, 70)}`,
-    text: `${short(task.titel, 200)}\nOm ${when}${task.waar ? `\nWaar: ${short(task.waar, 120)}` : ""}\n\nBegint over ongeveer 45 minuten.\nOpen in WerkHub: ${APP_URL}?tab=projecten`,
+    text: `${short(task.titel, 200)}\nOm ${when}${task.waar ? `\nWaar: ${short(task.waar, 120)}` : ""}\n\nBegint over ongeveer 45 minuten.\nOpen in WerkHub: ${APP_URL}?tab=taken`,
   };
 }
 
@@ -189,7 +205,8 @@ async function sendPush(userId, job) {
     required("VAPID_PUBLIC_KEY"), required("VAPID_PRIVATE_KEY"));
   const subscriptions = await database(`work_push_subscriptions?user_id=eq.${userId}`);
   if (!subscriptions.length) throw new HttpError(503, "push_no_subscription");
-  const content = message(job.kind, await details(job));
+  const info = await details(job);
+  const content = message(job.kind, info);
   let delivered = 0;
   let retry = false;
   for (const subscription of subscriptions) {
@@ -198,7 +215,7 @@ async function sendPush(userId, job) {
         endpoint: subscription.endpoint,
         keys: { p256dh: subscription.p256dh, auth: subscription.auth },
       }, JSON.stringify({ title: content.title, body: content.text,
-        tab: job.kind === "item_push" ? "dump" : "projecten",
+        tab: job.kind === "item_push" ? itemTab(info) : "taken",
         tag: `werkhub-${job.id}` }), { TTL: 3600, timeout: 10000 });
       delivered++;
     } catch (error) {
@@ -220,7 +237,7 @@ async function deliverJobs() {
   let sent = 0, failed = 0;
   for (const job of jobs) {
     try {
-      if (job.kind === "task_push" || job.kind === "item_push") await sendPush(userId, job);
+      if (job.kind.endsWith("_push")) await sendPush(userId, job);
       else if (job.kind.endsWith("_telegram")) await sendTelegramJob(userId, job);
       else await sendEmail(await owner(), job);
       await database(`work_reminder_jobs?id=eq.${job.id}`, {
@@ -318,7 +335,7 @@ const zonderLink = text => text.split("\n").filter(line => !line.includes(APP_UR
 function taskTelegram(taskId, task) {
   if (!task || task.team_id) return {
     text: "⏰ Er begint zo een geplande taak. Open WerkHub voor de details.",
-    keyboard: [openKnop("projecten")],
+    keyboard: [openKnop("taken")],
   };
   const start = amsterdamMoment(task.deadline, task.begin_tijd);
   const min = Math.round((start.getTime() - Date.now()) / 60000);
@@ -330,7 +347,7 @@ function taskTelegram(taskId, task) {
       [{ text: "✅ Klaar", callback_data: `k:${taskId}` },
        { text: "⏰ 15 min", callback_data: `s:${taskId}:15` },
        { text: "⏰ 1 uur", callback_data: `s:${taskId}:60` }],
-      openKnop("projecten"),
+      openKnop("taken"),
     ],
   };
 }
@@ -358,10 +375,19 @@ async function sendTelegramJob(userId, job) {
     return sendTelegram(userId, text, keyboard);
   }
   const content = message(job.kind, info);
+  if (isHerinner(job.kind)) {
+    const id = job.task_id || job.nh_id, p = job.nh_id ? "p" : "w";
+    return sendTelegram(userId, `${content.title}${zonderLink(content.text).split("\n").slice(1).map(r => `\n${r}`).join("")}`.trim(), [
+      [{ text: "✅ Klaar", callback_data: `${p === "p" ? "kp" : "k"}:${id}` },
+       { text: "⏰ 15 min", callback_data: `h${p}:${id}:15` },
+       { text: "⏰ 1 uur", callback_data: `h${p}:${id}:60` }],
+      openKnop("taken"),
+    ], job.nh_id ? "prive" : "werk");
+  }
   const keyboard = job.kind === "item_telegram"
     ? [[{ text: "⏰ 15 min", callback_data: `i:${job.item_id}:15` },
-        { text: "⏰ 1 uur", callback_data: `i:${job.item_id}:60` }], openKnop("dump")]
-    : [openKnop("projecten")];
+        { text: "⏰ 1 uur", callback_data: `i:${job.item_id}:60` }], openKnop(itemTab(info))]
+    : [openKnop("taken")];
   return sendTelegram(userId, `${content.title}\n\n${zonderLink(content.text)}`, keyboard,
     job.kind === "daily_telegram" ? "prive" : "werk");
 }
@@ -404,7 +430,7 @@ async function editAfter(tg, msg, regel) {
     await tgCall(tg.bot_token, "editMessageText", {
       chat_id: msg.chat.id, message_id: msg.message_id,
       text: `${msg.text || ""}\n\n${regel}`.slice(0, 4000), disable_web_page_preview: true,
-      reply_markup: { inline_keyboard: [openKnop("projecten")] },
+      reply_markup: { inline_keyboard: [openKnop("taken")] },
     });
   } catch { /* oud bericht: dan blijft het zoals het was */ }
 }
@@ -431,6 +457,21 @@ async function handleCallback(tg, ownerId, cb) {
       body: JSON.stringify({ status: "klaar", updated_at: new Date().toISOString() }) });
     await editAfter(tg, cb.message, `✅ Klaar om ${klok(new Date())}`);
     return "Klaar! 💪";
+  }
+  if (soort === "kp") {
+    const rows = await database(`nh_taken?id=eq.${id}`, { method: "PATCH",
+      body: JSON.stringify({ klaar: true, klaar_op: new Date().toISOString(), updated_at: new Date().toISOString() }) });
+    if (!rows.length) return "Deze taak bestaat niet meer";
+    await editAfter(tg, cb.message, `✅ Klaar om ${klok(new Date())}`);
+    return "Klaar! 💪";
+  }
+  if (soort === "hw" || soort === "hp") {
+    const tot = new Date(Date.now() + min * 60000);
+    const rows = await database(`${soort === "hp" ? "nh_taken" : "work_tasks"}?id=eq.${id}`, { method: "PATCH",
+      body: JSON.stringify({ herinner_at: tot.toISOString() }) });
+    if (!rows.length) return "Deze taak bestaat niet meer";
+    await editAfter(tg, cb.message, `⏰ Ik meld me weer rond ${klok(tot)}`);
+    return `Oké, rond ${klok(tot)}`;
   }
   if (soort === "s") {
     const tot = new Date(Date.now() + min * 60000);
@@ -484,17 +525,17 @@ async function handleTelegram(request) {
           body: JSON.stringify(doel === "prive" ? { daily_telegram: true } : { task_telegram: true }) });
         await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId,
           text: doel === "prive"
-            ? "✅ Gekoppeld als je privé-telefoon.\n\nHier komt elke avond om 20:00 je overzicht voor morgen.\n\nStuur je mij een bericht, dan zet ik het in je Dump."
-            : "✅ Gekoppeld als je werk-telefoon.\n\nHier krijg je je taken overdag, met knoppen om meteen af te vinken of uit te stellen.\n\nStuur je mij een bericht, dan zet ik het in je Dump." });
+            ? "✅ Gekoppeld als je privé-telefoon.\n\nHier komt elke avond om 20:00 je overzicht voor morgen.\n\nStuur je mij een bericht, dan zet ik het bij Taken in Nog te sorteren."
+            : "✅ Gekoppeld als je werk-telefoon.\n\nHier krijg je je taken overdag, met knoppen om meteen af te vinken of uit te stellen.\n\nStuur je mij een bericht, dan zet ik het bij Taken in Nog te sorteren." });
       } else if (text.startsWith("/start")) {
         if (chats.includes(chatId)) await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Je bent al gekoppeld. 👍" });
       } else if (chats.includes(chatId) && text) {
         await database("work_items", { method: "POST", headers: { Prefer: "return=minimal" },
           body: JSON.stringify({ type: "tekst", tekst: text.slice(0, 4000), urgent: false, categorie: "inbox", gesorteerd: false }) });
         await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, reply_to_message_id: msg.message_id,
-          text: "📥 In je Dump gezet.", reply_markup: { inline_keyboard: [openKnop("dump")] } });
+          text: "📥 Staat bij Nog te sorteren.", reply_markup: { inline_keyboard: [openKnop("taken")] } });
       } else if (chats.includes(chatId)) {
-        await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Ik kan alleen tekst in je Dump zetten." });
+        await tgCall(tg.bot_token, "sendMessage", { chat_id: chatId, text: "Ik kan alleen tekst bewaren." });
       }
     }
   } catch (error) {
@@ -578,7 +619,7 @@ Deno.serve(async request => {
       const doel = body.doel === "prive" ? "prive" : "werk";
       await sendTelegram(user.id, doel === "prive"
         ? "✅ WerkHub-test (privé): hier komt om 20:00 je overzicht voor morgen."
-        : "✅ WerkHub-test (werk): hier komen je taken overdag.", [openKnop("projecten")], doel);
+        : "✅ WerkHub-test (werk): hier komen je taken overdag.", [openKnop("taken")], doel);
       return json({ accepted: true });
     }
     if (action === "subscribe") {
