@@ -354,8 +354,7 @@ async function verstuurInvoer(){
     if(tekst) try{ v = await aiVoorstel(tekst); }catch(error){ opmerking = 'AI is niet bereikbaar, dus het staat in Nog te sorteren.'; }
     let foto_url = null;
     if(foto){
-      if(!foto.url) foto_url = await uploadFoto(foto); else foto_url = foto.url;
-      invoerFoto = {url:foto_url, naam:foto.naam || foto.name}; // bij een fout hierna niet nog eens uploaden
+      foto_url = await fotoAdres(foto); // bij een fout hierna niet nog eens uploaden
     }
     let soort = start, keuze = v.keuze;
     if(start === 'alles'){ soort = v.hoort || 'werk'; if(!v.hoort) keuze = 'inbox'; }
@@ -397,6 +396,8 @@ async function spreekIn(){
   if(invoerBezig || !inspreekAkkoord()) return;
   const knop = $t('invMic');
   knop.disabled = true;
+  // Anders loopt de opname door achter het taakscherm en heb je straks twee taken.
+  $t('btnTaakWerk').disabled = $t('btnTaakPrive').disabled = true;
   try{
     const opname = inspreekOpnemen(s=>{
       knop.disabled = false; knop.classList.add('rec'); knop.textContent = '■'; knop.setAttribute('aria-label', 'Stop opname');

@@ -208,6 +208,17 @@ async function sb(path, opts={}){
   return txt ? JSON.parse(txt) : null;
 }
 
+// De foto uit de invoerbalk: het adres blijft aan de foto hangen, zodat opnieuw proberen hem niet nog eens uploadt.
+async function fotoAdres(foto){
+  if(!foto.url) foto.url = await uploadFoto(foto);
+  return foto.url;
+}
+// Foto-adres onder een privénotitie. Past het niet (de database neemt 4000 tekens), dan niets afkappen maar het zeggen.
+function metFoto(notitie, url){
+  const uit = [notitie, url ? `Foto: ${url}` : ''].filter(Boolean).join('\n');
+  if(uit.length > 4000) throw new Error(`De tekst is ${uit.length - 4000} tekens te lang${url ? ' om de foto erbij te bewaren' : ''}. Maak hem iets korter.`);
+  return uit;
+}
 async function uploadFoto(file){
   if(!await requireAuth()){ toonLogin(); throw new Error('Je was uitgelogd. Log in en probeer het nog eens.'); }
   const path = `werkhub/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g,'_')}`;

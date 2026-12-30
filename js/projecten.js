@@ -381,7 +381,7 @@ async function openTaskSheet(id, {metMail=false, start=null}={}){
   if(id){ const rows = await sb(`work_tasks?id=eq.${id}`); t = rows[0]; }
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
   const plek = t.taaktype==='subtaak' ? (subtaakGepland(t) ? 'gepland' : t.prioriteit==='delegeren' ? 'doen' : 'rest') : prioVan(t)==='urgent' ? 'doen' : 'gepland';
-  const meerOpen = t.status==='wacht_op' || isVasteTaak(t) || metMail || !!start?.herinner_at;
+  const meerOpen = t.status==='wacht_op' || isVasteTaak(t) || metMail || !!(start?.herinner_at || start?.notitie || start?.foto);
   openSheet(`
     <button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button>
     <h2>${id ? 'Taak' : 'Nieuwe taak'}</h2>
@@ -522,13 +522,18 @@ async function openTaskSheet(id, {metMail=false, start=null}={}){
     try{
       Object.assign(payload, await leesHerinnering(t.herinner_at));
       const bestand = document.getElementById('fBijlage').files[0];
-      if(!bestand && start?.foto && !bijlageUrl) bijlageUrl = start.foto.url || await uploadFoto(start.foto);
       if(bestand){
         toast('Bijlage uploaden…');
         bijlageUrl = await uploadFoto(bestand);
         document.getElementById('fBijlage').value = '';
       }
       payload.bijlage_url = bijlageUrl;
+      if(start?.foto){
+        // Ook zelf een bijlage gekozen? Dan komt de foto uit de invoerbalk als link in de notitie.
+        const foto = await fotoAdres(start.foto);
+        if(bijlageUrl) payload.notitie = [payload.notitie, `Foto: ${foto}`].filter(Boolean).join('\n');
+        else payload.bijlage_url = foto;
+      }
       if(nieuw.length) toast('Mail privé bewaren…');
       while(nieuw.length){ mails.push(await mailBewaar(nieuw[0].file, nieuw[0].meta)); nieuw.shift(); }
       if(mails.length || (t.mails||[]).length) payload.mails = mails;
@@ -548,7 +553,7 @@ async function openTaskSheet(id, {metMail=false, start=null}={}){
 // Privétaak: zelfde scherm, maar bewaard bij NotitieHub. Stappen en kooplijst bewerk je daar.
 function openPriveTaak(id, start=null){
   const t = id ? taakData.prive.find(x=>x.id === id) : {titel:start?.titel || '', notitie:start?.notitie || ''};
-  let fotoUrl = '';
+
   if(!t) throw new Error('Taak niet gevonden; laad de lijst opnieuw');
   const extra = [Array.isArray(t.stappen) && t.stappen.length ? `${t.stappen.length} stappen` : '', t.kopen ? `kopen: ${t.kopen}` : ''].filter(Boolean).join(' · ');
   openSheet(`
@@ -558,7 +563,7 @@ function openPriveTaak(id, start=null){
     ${wanneerVelden(t.datum, t.tijd, null)}
     ${plekVeld(t.prioriteit || 'gepland')}
     ${extra ? `<p class="hintje">In NotitieHub: ${escapeHtml(extra)}</p>` : ''}
-    <details class="meer" ${start?.herinner_at ? 'open' : ''}><summary>Meer</summary>${herinnerVeld(start?.herinner_at || t.herinner_at)}
+    <details class="meer" ${start?.herinner_at || start?.notitie || start?.foto ? 'open' : ''}><summary>Meer</summary>${herinnerVeld(start?.herinner_at || t.herinner_at)}
       ${start?.foto ? '<p class="hintje">📷 De foto uit de invoerbalk gaat mee.</p>' : ''}
       <div class="field"><label for="fNotitie">Notitie</label><textarea id="fNotitie" maxlength="4000">${escapeHtml(t.notitie||'')}</textarea></div></details>
     <div class="sheet-actions">${id ? '<button class="btn danger" id="btnWisTask">Verwijder</button>' : ''}<button class="btn primary" id="btnSaveTask">Opslaan</button></div>`);
@@ -572,10 +577,7 @@ function openPriveTaak(id, start=null){
     btn.disabled = true;
     try{
       const velden = {titel, notitie:document.getElementById('fNotitie').value.trim(), datum:w.datum, tijd:w.begin, prioriteit:plekNu(), ...await leesHerinnering(t.herinner_at)};
-      if(!id && start?.foto){
-        fotoUrl = fotoUrl || start.foto.url || await uploadFoto(start.foto);
-        velden.notitie = [velden.notitie.slice(0,3500), `Foto: ${fotoUrl}`].filter(Boolean).join('\n');
-      }
+      if(!id && start?.foto) velden.notitie = metFoto(velden.notitie, await fotoAdres(start.foto));
       const rows = id ? await patchPrive(id, velden) : [await maakRij('nh_taken', velden)];
       if(!rows?.length) throw new Error('deze taak bestaat niet meer');
     }catch(error){ toast('Opslaan mislukt: ' + error.message); btn.disabled = false; return; }

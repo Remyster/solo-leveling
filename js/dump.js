@@ -120,8 +120,8 @@ async function zetWeg(inv){
   const label = BESTEMMINGEN.find(([k])=>k===keuze)[1] + (prive ? ' (privé)' : '');
 
   if(taak && prive){
-    const extra = [tekst !== titel ? tekst : '', inv.foto_url ? `Foto: ${inv.foto_url}` : ''].filter(Boolean).join('\n');
-    const rij = await maakRij('nh_taken', {titel, notitie:extra.slice(0,4000), prioriteit:{urgent:'doen',belangrijk:'gepland',subtaak:'rest'}[keuze],
+    const extra = metFoto(tekst !== titel ? tekst : '', inv.foto_url);
+    const rij = await maakRij('nh_taken', {titel, notitie:extra, prioriteit:{urgent:'doen',belangrijk:'gepland',subtaak:'rest'}[keuze],
       datum: keuze==='subtaak' ? null : inv.datum || null, tijd: keuze==='subtaak' ? null : inv.tijd || null, ...herinner});
     return uit('nh_taken', rij, label, {detail:wanneer});
   }
