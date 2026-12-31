@@ -101,7 +101,7 @@ function koppelOutlook(t){
       : t.team_id ? 'Teamtaak: in Outlook staat alleen "Bezet".'
       : kaal ? 'In Outlook staat alleen "Bezet", zonder details.'
       : 'Titel, locatie en notitie gaan mee via je Gmail. Tekst van een toegevoegde mail niet.';
-    if(kan && el('fHerhaling')?.value !== 'eenmalig') uitleg.textContent += ' Ook de komende 4 weken komen erin.';
+    if(kan && el('fHerhaling')?.value !== 'eenmalig') uitleg.textContent += el('fHerhaling')?.value === 'dagelijks' ? ' Ook de komende week komt erin.' : ' Ook de komende 4 weken komen erin.';
   };
   ['fDeadline','fBeginTijd'].forEach(x=>el(x).addEventListener('input', teken));
   [vink, naam, el('fHerhaling')].forEach(x=>x?.addEventListener('change', teken)); eigen.addEventListener('input', teken);
@@ -121,7 +121,7 @@ function outlookMerk(){
 }
 async function outlookOpnieuw(blok, knop){
   knop.disabled = true; knop.textContent = 'Versturen…';
-  try{ await reminderApi('outlook-opnieuw', {blok}); knop.textContent = '📤 Opnieuw verstuurd'; }
+  try{ await reminderApi('outlook-opnieuw', {blok}); knop.textContent = '📤 Wordt opnieuw verstuurd'; }
   catch(error){ knop.disabled = false; knop.textContent = /block_not_available/.test(error.message) ? 'Kan niet: je taak of een andere taak gebruikt dit blok' : 'Lukte niet. Nog een keer'; console.warn('Opnieuw sturen', error.message); }
   await laadOutlook();
 }

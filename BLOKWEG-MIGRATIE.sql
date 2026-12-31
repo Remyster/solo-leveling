@@ -1,5 +1,6 @@
 -- WerkHub v61: Outlook-blokken gaan mee als je een taak verzet, verandert, afvinkt of weggooit.
 -- Volgorde: OUTLOOK-MIGRATIE.sql en AGENDA-MIGRATIE.sql (al gedaan) > dit bestand > werkhub-reminders > app > Google-script.
+-- Na VAST-MIGRATIE.sql niet meer los draaien, of daarna VAST-MIGRATIE.sql opnieuw: hier staan de oude functies in.
 -- Raakt geen taken aan. Mag twee keer uitgevoerd worden. Terugdraaien: BLOKWEG-TERUGDRAAIEN.sql.
 -- LET OP: de klok leest hierna ook work_outlook_blok, work_agenda_sync en work_blok_gewenst(). Gooi die nooit weg zonder
 -- eerst de klok terug te zetten, anders stoppen ook de herinneringen.

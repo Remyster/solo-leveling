@@ -1,4 +1,4 @@
--- WerkHub v63: van een vaste taak met Outlook-blok staan ook de komende 4 weken in Outlook.
+-- WerkHub v63: van een vaste taak met Outlook-blok staan ook de komende 4 weken in Outlook (elke dag: 1 week).
 -- Volgorde: BLOKWEG-MIGRATIE.sql (al gedaan) > dit bestand > app. De serverfunctie en het Google-script veranderen niet.
 -- Vervangt alleen twee functies; raakt geen taken of tabellen aan. Mag twee keer. Terugdraaien: VAST-TERUGDRAAIEN.sql.
 begin;
@@ -17,17 +17,23 @@ as $function$
     where t.outlook_blok and t.project = 'pwn' and t.status <> 'klaar' and t.deadline is not null and t.begin_tijd is not null
   ), ritme(id, dag) as (
     -- Zelfde stappen als volgendeDeadline() in js/projecten.js, ook aan het eind van een maand.
-    select id, ritme from taak where herhaling in ('dagelijks', 'wekelijks', 'tweewekelijks', 'maandelijks')
+    -- Bij een oude datum meteen naar nu springen; een maand moet stap voor stap (31 jan wordt 3 mrt).
+    select id, case herhaling
+      when 'dagelijks' then ritme + greatest(0, vandaag - ritme)
+      when 'wekelijks' then ritme + 7 * greatest(0, (vandaag - ritme) / 7)
+      when 'tweewekelijks' then ritme + 14 * greatest(0, (vandaag - ritme) / 14)
+      else ritme end
+    from taak where herhaling in ('dagelijks', 'wekelijks', 'tweewekelijks', 'maandelijks') and isfinite(ritme)
     union all
     select r.id, v.dag from ritme r join taak t on t.id = r.id
     cross join lateral (select case t.herhaling when 'dagelijks' then r.dag + 1 when 'wekelijks' then r.dag + 7
       when 'tweewekelijks' then r.dag + 14
       else (date_trunc('month', r.dag) + interval '1 month')::date + extract(day from r.dag)::int - 1 end as dag) v
-    where v.dag <= t.vandaag + 28
+    where v.dag <= t.vandaag + case t.herhaling when 'dagelijks' then 7 else 28 end
   ), dagen as (
     select id, deadline as dag from taak
     union
-    select r.id, r.dag from ritme r join taak t on t.id = r.id where r.dag > t.deadline and r.dag >= t.vandaag
+    select r.id, r.dag from ritme r join taak t on t.id = r.id where r.dag > t.deadline and r.dag > t.ritme and r.dag >= t.vandaag
   )
   select t.id, to_char(d.dag + t.begin_tijd, 'YYYY-MM-DD HH24:MI'),
     to_char(case when t.eind_tijd > t.begin_tijd then d.dag + t.eind_tijd else d.dag + t.begin_tijd + interval '1 hour' end, 'YYYY-MM-DD HH24:MI'),
