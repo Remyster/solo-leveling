@@ -53,7 +53,7 @@
   .sheet h2{font-size:17px; color:var(--blue-dark);}
   .field{margin-bottom:12px;}
   .field label{display:block; font-size:12px; color:var(--sub); margin-bottom:5px; font-weight:600;}
-  .field input[type=text], .field input[type=date], .field input[type=time], .field input[type=datetime-local], .field textarea, .field select{
+  .gs-taak input[type=text], .gs-taak input[type=date], .gs-taak input[type=time], .field input[type=text], .field input[type=date], .field input[type=time], .field input[type=datetime-local], .field textarea, .field select{
     width:100%; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px; color:var(--text); font-size:15px; font-family:inherit;
   }
   .field input:focus, .field textarea:focus{outline:none; border-color:var(--blue); background:#fff;}
@@ -270,8 +270,8 @@ details.prio-subtaken > summary{ box-shadow: inset 4px 0 0 #8fd3b0; }
 .tk-schakel button{flex:1; min-height:44px; border:0; border-radius:10px; background:none; color:#56687a; font-size:14px; font-weight:700;}
 .tk-schakel button.sel{background:#fff; color:var(--blue-dark); box-shadow:var(--shadow);}
 .inv{background:#fff; border:2px solid var(--blue); border-radius:16px; padding:10px; margin-bottom:12px;}
-.taak-maken{display:flex; gap:8px; margin:0 0 12px;}
-.taak-maken .btn{flex:1; min-width:0; min-height:48px;}
+.taak-maken{display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px;}
+.taak-maken .btn{flex:1 1 140px; min-width:0; min-height:48px;}
 .inv-boven{display:flex; align-items:center; gap:8px;}
 .inv-boven textarea{flex:1; min-width:0; border:0; outline:0; resize:none; background:none; color:var(--text); font:inherit; font-size:16px; line-height:1.35; padding:6px 4px; overflow-y:auto;}
 .inv-boven textarea::placeholder{color:#66798c;}
@@ -354,3 +354,22 @@ details.meer > summary::after{content:'▾'; margin-left:6px;}
 .outlook-oud summary{min-height:44px; display:flex; align-items:center; cursor:pointer; font-size:14px; font-weight:600; color:var(--blue-dark);}
 .outlook-oud summary::before{content:'▸'; margin-right:8px;}
 .outlook-oud[open] summary::before{content:'▾';}
+.gs-balk{display:block; width:100%; min-height:48px; margin-bottom:12px; padding:10px 14px; border:1px solid var(--border); border-radius:12px; background:var(--panel2); color:var(--blue-dark); font:inherit; font-size:14px; font-weight:600; text-align:left; cursor:pointer;}
+.gs-balk.hidden{display:none;}
+.gs-balk.rec{background:#fdeaea; border-color:#e9a5a0; color:#8c2219;}
+.gs-tijd{margin:18px 0 4px; font-size:52px; font-weight:700; text-align:center; font-variant-numeric:tabular-nums; color:var(--sub);}
+.gs-tijd.rec{color:#c0392b;}
+.gs-uitleg,.gs-stap{margin:0 0 18px; min-height:42px; text-align:center; font-size:15px;}
+.gs-stap{margin-top:24px;}
+.gs-knoppen{display:flex; flex-wrap:wrap; gap:10px; margin:14px 0;}
+.gs-knoppen .btn{flex:1 1 140px; min-height:50px;}
+.gs-knoppen .hintje{flex:1; text-align:center;}
+.gs-knoppen .dump-weg{color:var(--red,#c0392b);}
+.gs-kop{margin:16px 0 6px; font-size:14px; font-weight:700; color:var(--blue-dark);}
+.gs-taak{display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--border);}
+.gs-taak input[type=checkbox]{flex:0 0 24px; width:24px; height:24px; margin:10px 0 0;}
+.gs-taak > div{flex:1; min-width:0;}
+.gs-taak span{display:flex; gap:8px; margin-top:6px;}
+.gs-taak span input{flex:1; min-width:0; font-size:16px;}
+.gs-taak:has([data-v=aan]:not(:checked)) > div{opacity:.45;}
+.gs-tekst{white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.5;}

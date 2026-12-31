@@ -16,7 +16,7 @@ async function boot(){
       switchTab(nu); return;
     }
     appGeopend = true;
-    herstelConcept();
+    herstelConcept(); gesprekHerstel();
     const requestedTab = new URL(location.href).searchParams.get('tab');
     if(requestedTab && (tabs.includes(requestedTab) || OUDE_TABS[requestedTab])) switchTab(requestedTab);
     else loadVandaag();

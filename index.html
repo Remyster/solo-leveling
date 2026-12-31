@@ -43,6 +43,7 @@ html.app-in-frame .app-wissel{display:none}
 </header>
 
 <main class="hidden" id="appMain">
+  <button type="button" class="gs-balk hidden" id="gesprekBalk"></button>
 
   <!-- ===== TAB: VANDAAG ===== -->
   <section id="tab-vandaag">
@@ -83,6 +84,7 @@ html.app-in-frame .app-wissel{display:none}
     <div class="taak-maken">
       <button type="button" class="btn primary" id="btnTaakWerk">➕ Taak maken</button>
       <button type="button" class="btn primary hidden" id="btnTaakPrive">➕ Taak maken</button>
+      <button type="button" class="btn ghost" id="btnGesprek">🎙️ Lang inspreken</button>
     </div>
     <input type="file" id="fotoInput" accept="image/*" capture="environment" class="hidden">
     <button type="button" class="agenda-alarm hidden" id="outlookAlarm" onclick="openOutlookInstelling()"></button>
@@ -177,6 +179,7 @@ const SB_KEY = 'sb_publishable_up1OFNJ06uqTvpzLo9YNkQ_2u6IvSXj';
 <script src="./js/outlook.js"></script>
 <script src="./js/projecten.js"></script>
 <script src="./js/taken.js"></script>
+<script src="./js/gesprek.js"></script>
 <script src="./js/vandaag.js"></script>
 <script src="./js/uren.js"></script>
 <script src="./js/ritten.js"></script>

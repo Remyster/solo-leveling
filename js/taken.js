@@ -280,7 +280,7 @@ function toonInvoer(){
   $t('invMic').classList.toggle('hidden', !!tekst && !opname);
   $t('invStuur').classList.toggle('hidden', !tekst && !invoerFoto);
   $t('invStuur').disabled = invoerBezig || opname;
-  $t('invMic').disabled = invoerBezig;
+  $t('invMic').disabled = invoerBezig || !!gesprekLoopt; // er is maar één microfoon
   $t('invTekst').readOnly = invoerBezig || opname;
   $t('invMail').classList.toggle('hidden', takenSoort === 'prive');
   $t('invFotoChip').classList.toggle('hidden', !invoerFoto);
@@ -289,6 +289,7 @@ function toonInvoer(){
     $t(knop).textContent = takenSoort === 'alles' ? `➕ ${naam}` : '➕ Taak maken';
     $t(knop).disabled = invoerBezig || opname;
   }
+  $t('btnGesprek').disabled = invoerBezig || opname || !!gesprekLoopt;
   $t('invTekst').style.height = 'auto';
   $t('invTekst').style.height = Math.min($t('invTekst').scrollHeight, 160) + 'px';
 }
@@ -394,11 +395,11 @@ async function schrijfUit(samples){
 }
 async function spreekIn(){
   if(inspreekStop){ inspreekStop(); return; }
-  if(invoerBezig || !inspreekAkkoord()) return;
+  if(invoerBezig || gesprekLoopt || gesprekBezig || !inspreekAkkoord()) return;
   const knop = $t('invMic');
   knop.disabled = true;
   // Anders loopt de opname door achter het taakscherm en heb je straks twee taken.
-  $t('btnTaakWerk').disabled = $t('btnTaakPrive').disabled = true;
+  $t('btnTaakWerk').disabled = $t('btnTaakPrive').disabled = $t('btnGesprek').disabled = true;
   try{
     const opname = inspreekOpnemen(s=>{
       knop.disabled = false; knop.classList.add('rec'); knop.textContent = '■'; knop.setAttribute('aria-label', 'Stop opname');

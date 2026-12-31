@@ -158,7 +158,9 @@ async function authRefresh(){
   return data;
 }
 
-function authLogout(){
+async function authLogout(){
+  if(gesprek && !confirm('Je hebt nog een opname die niet is bewaard. Uitloggen gooit hem weg. Toch uitloggen?')) return;
+  await gesprekLeeg();
   try{ localStorage.removeItem('werkhubConcept'); }catch(e){}
   setAuthSession(null, true);
   location.reload();
@@ -279,4 +281,4 @@ function openSheet(html){
   host.innerHTML = `<div class="sheet-bg" id="sheetBg"><div class="sheet">${html}</div></div>`;
   document.getElementById('sheetBg').addEventListener('click', e=>{ if(e.target.id==='sheetBg') closeSheet(); });
 }
-function closeSheet(){ document.getElementById('sheetHost').innerHTML=''; }
+function closeSheet(){ document.getElementById('sheetHost').innerHTML=''; gesprekTeken(); } // een lopende opname blijft bovenaan staan
