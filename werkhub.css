@@ -373,3 +373,4 @@ details.meer > summary::after{content:'▾'; margin-left:6px;}
 .gs-taak span input{flex:1; min-width:0; font-size:16px;}
 .gs-taak:has([data-v=aan]:not(:checked)) > div{opacity:.45;}
 .gs-tekst{white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.5;}
+.gs-begin{width:100%; min-height:96px; margin:10px 0 14px; font-size:20px;}

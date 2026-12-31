@@ -49,7 +49,17 @@ function outlookRegel(t){
   return (status ? `<p class="hintje" role="status">${escapeHtml(status)}</p>` : '')
     + (t.id && outlookAan() && t.outlook_blok && outlookBlok(t)?.id && outlookMoment(t) > Date.now() && ['sent','failed'].includes(outlookBlok(t).status)
       ? `<p class="hintje">Verzet je de taak of gooi je hem weg, dan haalt WerkHub dit blok weg. Staat het blok niet in Outlook?</p>
-         <button type="button" class="ag-meer" onclick="outlookOpnieuw('${escapeHtml(outlookBlok(t).id)}', this)">Opnieuw sturen</button>` : '');
+         <button type="button" class="ag-meer" onclick="outlookOpnieuw('${escapeHtml(outlookBlok(t).id)}', this)">Opnieuw sturen</button>` : '')
+    + outlookLater(t);
+}
+// Vaste taak: de server zet ook de komende 4 weken klaar (VAST-MIGRATIE.sql).
+function outlookLater(t){
+  if(!t.id || !outlookAan() || !t.outlook_blok || !isVasteTaak(t)) return '';
+  const later = outlookStand.blokken.filter(b=>b.taak === t.id && new Date(b.voor).getTime() > Math.max(Date.now(), outlookMoment(t))).sort((a,b)=>new Date(a.voor) - new Date(b.voor));
+  const stand = {sent:'📤 Verstuurd', failed:'⚠️ Lukt nog niet'};
+  return later.length ? `<details class="outlook-oud"><summary>Ook in Outlook: ${later.length} ${later.length === 1 ? 'latere keer' : 'latere keren'}</summary>
+    ${later.map(b=>`<p class="hintje">${escapeHtml(datumLang(isoDatum(new Date(b.voor))))}: ${stand[b.status] || '⏳ Wacht op versturen'}</p>${stand[b.status] && b.id
+      ? `<button type="button" class="ag-meer" onclick="outlookOpnieuw('${escapeHtml(b.id)}', this)">Staat er niet? Opnieuw sturen</button>` : ''}`).join('')}</details>` : '';
 }
 function outlookVeld(t, isNieuw){
   if(!outlookAan()) return '';
@@ -91,9 +101,10 @@ function koppelOutlook(t){
       : t.team_id ? 'Teamtaak: in Outlook staat alleen "Bezet".'
       : kaal ? 'In Outlook staat alleen "Bezet", zonder details.'
       : 'Titel, locatie en notitie gaan mee via je Gmail. Tekst van een toegevoegde mail niet.';
+    if(kan && el('fHerhaling')?.value !== 'eenmalig') uitleg.textContent += ' Ook de komende 4 weken komen erin.';
   };
   ['fDeadline','fBeginTijd'].forEach(x=>el(x).addEventListener('input', teken));
-  [vink, naam].forEach(x=>x.addEventListener('change', teken)); eigen.addEventListener('input', teken);
+  [vink, naam, el('fHerhaling')].forEach(x=>x?.addEventListener('change', teken)); eigen.addEventListener('input', teken);
   // De snelknoppen (Vandaag, Morgen) vullen de datum zonder input-event.
   el('fDeadline').closest('.field')?.addEventListener('click', ()=>setTimeout(teken, 0));
   teken();

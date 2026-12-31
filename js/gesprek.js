@@ -392,5 +392,14 @@ async function gesprekHerstel(){
   await gesprekLaad();
   if(!gesprek && !gesprekBezig) gesprekSlotVrij();
 }
+// Geopend via een snelknop (?inspreken=1). De browser wil één echte tik voordat de microfoon aan mag.
+function gesprekDirect(){
+  history.replaceState(null, '', location.pathname); // herladen begint dan niet weer hier
+  switchTab('taken');
+  if(gesprek){ gesprekOpen(); return; }
+  openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button><h2>🎙️ Lang inspreken</h2>
+    <button type="button" class="btn primary gs-begin" onclick="closeSheet(); gesprekStart()">🎙️ Begin met praten</button>
+    <p class="hintje">Daarna krijg je een samenvatting en losse taken om na te kijken.</p>`);
+}
 $t('btnGesprek').addEventListener('click', gesprekStart);
 $t('gesprekBalk').addEventListener('click', gesprekOpen);

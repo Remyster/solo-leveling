@@ -17,6 +17,7 @@ async function boot(){
     }
     appGeopend = true;
     herstelConcept(); gesprekHerstel();
+    if(new URL(location.href).searchParams.has('inspreken')){ gesprekDirect(); return; }
     const requestedTab = new URL(location.href).searchParams.get('tab');
     if(requestedTab && (tabs.includes(requestedTab) || OUDE_TABS[requestedTab])) switchTab(requestedTab);
     else loadVandaag();
