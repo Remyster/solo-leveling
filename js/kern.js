@@ -160,6 +160,7 @@ async function authRefresh(){
 
 async function authLogout(){
   if(gesprek && !confirm('Je hebt nog een opname die niet is bewaard. Uitloggen gooit hem weg. Toch uitloggen?')) return;
+  if(!gesprek && await gesprekKv(false, s=>s.get('gesprek')).catch(()=>null)){ toast('Er staat een opname open in een ander venster. Rond die eerst af.'); return; }
   await gesprekLeeg();
   try{ localStorage.removeItem('werkhubConcept'); }catch(e){}
   setAuthSession(null, true);

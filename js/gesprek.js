@@ -6,7 +6,7 @@
 // Niets mag kwijtraken: elk stuk staat op dit toestel (IndexedDB) tot het is uitgeschreven, en de tekst
 // tot je bewaart of weggooit. Notitie en taken krijgen vooraf een vast id, dus opnieuw proberen na een
 // storing geeft geen dubbele.
-const GESPREK = {min:45, deel:75, max:1800, zacht:.012, tekst:9000, blad:19000};
+const GESPREK = {min:45, deel:75, tussen:10, max:1800, zacht:.012, tekst:9000, blad:19000};
 let gesprek = null;        // {id, soort, stand:'opname'|'verwerken'|'klaar', begin, seconden, delen:[tekst|null], uit}
 let gesprekLoopt = null;   // de lopende opname: {stop, pauze, knip, stil, seconden}
 let gesprekFout = '', gesprekBezig = false, gesprekLopend = null, gesprekWis = false;
@@ -25,6 +25,23 @@ function gesprekKv(schrijven, doe){
     t.oncomplete = ()=>ok(v?.result); t.onerror = t.onabort = ()=>nee(t.error);
   }));
 }
+const gesprekSleutel = (g, nr)=>`${g.id}:deel${nr}`;
+// Eén venster tegelijk beheert de opname. De browser geeft het slot vrij zodra dat venster dicht is of vastloopt.
+let gesprekSlotLos = null;
+function gesprekSlot(wachten){
+  if(gesprekSlotLos || !navigator.locks) return Promise.resolve(true);
+  return new Promise(ok=>{
+    const stop = new AbortController(), t = wachten ? 0 : setTimeout(()=>stop.abort(), 1500);
+    navigator.locks.request('werkhub-gesprek', {signal:stop.signal}, ()=>new Promise(los=>{ clearTimeout(t); gesprekSlotLos = los; ok(true); })).catch(()=>ok(false));
+  });
+}
+function gesprekSlotVrij(){ gesprekSlotLos?.(); gesprekSlotLos = null; }
+// Slot pakken voor iets nieuws. Staat er op dit toestel nog een opname, dan gaat die voor.
+async function gesprekClaim(){
+  if(!await gesprekSlot()) throw new Error('Er staat een opname open in een ander venster van WerkHub. Rond die eerst af.');
+  await gesprekLaad();
+  if(gesprek) throw new Error('Er staat nog een opname. Rond die eerst af.');
+}
 async function gesprekBewaar(){
   if(!gesprek) return false;
   const kopie = JSON.parse(JSON.stringify(gesprek));
@@ -34,33 +51,34 @@ async function gesprekBewaar(){
 const gesprekLeeg = ()=>gesprekKv(true, s=>s.clear()).catch(e=>console.warn('Opname wissen', e?.message));
 
 // ---- Opnemen ----
-async function gesprekOpnemen(g){
-  if(!navigator.mediaDevices?.getUserMedia) throw new Error('Deze browser laat geen microfoon toe. Gebruik Safari of Chrome.');
-  const Ctx = window.AudioContext || window.webkitAudioContext, ctx = new Ctx(); // direct na je tik, anders weigert iOS
+async function gesprekOpnemen(g, ctx){
   let stream;
   try{
     stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, echoCancellation:true, noiseSuppression:true}});
     if(ctx.state === 'suspended') await ctx.resume();
   }catch(error){
-    stream?.getTracks().forEach(x=>x.stop()); ctx.close().catch(()=>{});
+    stream?.getTracks().forEach(x=>x.stop());
     throw error.name === 'NotAllowedError' ? new Error('Microfoon geweigerd. Sta de microfoon toe voor deze site (Instellingen > Safari > Microfoon).') : error;
   }
   const bron = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), rate = ctx.sampleRate;
-  let stukken = [], lengte = 0, piek = 0, rustig = 0, laatst = Date.now(), pauze = false, slot = null;
+  let stukken = [], lengte = 0, piek = 0, rustig = 0, vastgelegd = 0, laatst = Date.now(), pauze = false, slot = null;
   const wakker = async ()=>{ try{ slot = await navigator.wakeLock?.request('screen'); }catch(e){ /* dan blijft het scherm niet vanzelf aan */ } };
 
-  function knip(){
-    if(!lengte) return;
+  function tussenstand(){
     const alles = new Float32Array(lengte); let o = 0;
     for(const x of stukken){ alles.set(x, o); o += x.length; }
+    return Int16Array.from(inspreekOmlaag(alles, rate), x=>Math.max(-1, Math.min(1, x)) * 0x7fff);
+  }
+  function knip(){
+    if(!lengte) return;
+    const klein = tussenstand();
     const stilte = piek < .004 || lengte/rate < .4;
-    stukken = []; lengte = 0; piek = 0; rustig = 0;
+    stukken = []; lengte = 0; piek = 0; rustig = 0; vastgelegd = 0;
     const nr = g.delen.push(stilte ? '' : null) - 1;
-    if(stilte){ gesprekBewaar(); return; }
-    const klein = Int16Array.from(inspreekOmlaag(alles, rate), x=>Math.max(-1, Math.min(1, x)) * 0x7fff);
+    if(stilte){ gesprekKv(true, s=>s.delete(gesprekSleutel(g, nr))).catch(()=>{}); gesprekBewaar(); return; }
     gesprekStem[nr] = klein;
     // Pas uit het geheugen als het echt op het toestel staat.
-    const klaar = gesprekKv(true, s=>s.put(klein, 'deel'+nr)).then(()=>{ if(gesprek === g) delete gesprekStem[nr]; }, e=>console.warn('Stuk bewaren', e?.message));
+    const klaar = gesprekKv(true, s=>s.put(klein, gesprekSleutel(g, nr))).then(()=>{ if(gesprek === g) delete gesprekStem[nr]; }, e=>console.warn('Stuk bewaren', e?.message));
     klaar.then(gesprekBewaar).then(()=>gesprekUitschrijven(g));
   }
   proc.onaudioprocess = e=>{
@@ -71,6 +89,8 @@ async function gesprekOpnemen(g){
     stukken.push(x); lengte += x.length; g.seconden += x.length/rate;
     rustig = Math.sqrt(som/x.length) < GESPREK.zacht ? rustig+1 : 0;
     const s = lengte/rate;
+    // Loopt de telefoon vast, dan ben je hooguit deze paar seconden kwijt (gesprekLaad pakt dit stuk weer op).
+    if(s - vastgelegd >= GESPREK.tussen){ vastgelegd = s; const klein = tussenstand(), nr = g.delen.length; gesprekKv(true, st=>st.put(klein, gesprekSleutel(g, nr))).catch(()=>{}); }
     if((s >= GESPREK.min && rustig >= 3) || s >= GESPREK.deel) knip(); // liever tussen twee zinnen
     if(g.seconden >= GESPREK.max) gesprekLoopt?.stop();
   };
@@ -99,14 +119,18 @@ async function gesprekOpnemen(g){
 async function gesprekStart(){
   if(gesprek){ gesprekOpen(); return; }
   if(inspreekStop || invoerBezig || gesprekBezig || !inspreekAkkoord()) return;
+  if(!navigator.mediaDevices?.getUserMedia){ toast('Deze browser laat geen microfoon toe. Gebruik Safari of Chrome.'); return; }
+  const Ctx = window.AudioContext || window.webkitAudioContext, ctx = new Ctx(); // direct na je tik, anders weigert iOS
+  ctx.resume().catch(()=>{});
   gesprekBezig = true; $t('btnGesprek').disabled = true; gesprekFout = ''; gesprekWis = false;
   const g = {id:crypto.randomUUID(), soort:takenSoort, stand:'opname', begin:new Date().toISOString(), seconden:0, delen:[], uit:null};
   try{
-    await gesprekOpnemen(g);
+    await gesprekClaim();
+    await gesprekOpnemen(g, ctx);
     gesprek = g;
     if(!await gesprekBewaar()) toast('Dit toestel kan niet tussendoor bewaren. Houd de app open.');
-    gesprekOpen();
-  }catch(error){ toast(error.message || String(error)); invStatus(error.message || String(error)); }
+    if($t('sheetHost').innerHTML) gesprekTeken(); else gesprekOpen(); // een ander scherm niet wegduwen
+  }catch(error){ ctx.close().catch(()=>{}); if(gesprek) gesprekTeken(); else gesprekSlotVrij(); toast(error.message || String(error)); invStatus(error.message || String(error)); }
   finally{ gesprekBezig = false; toonInvoer(); }
 }
 
@@ -117,7 +141,7 @@ function gesprekUitschrijven(g){
   gesprekLopend ||= (async ()=>{
     try{
       for(let nr; gesprek === g && (nr = g.delen.indexOf(null)) >= 0;){
-        const klein = gesprekStem[nr] || await gesprekKv(false, s=>s.get('deel'+nr)).catch(()=>null);
+        const klein = gesprekStem[nr] || await gesprekKv(false, s=>s.get(gesprekSleutel(g, nr))).catch(()=>null);
         let tekst = '';
         if(!klein) tekst = '[hier ontbreekt een stukje opname]';
         else for(let keer = 0; ; keer++){
@@ -131,7 +155,7 @@ function gesprekUitschrijven(g){
         if(gesprek !== g) return;
         g.delen[nr] = tekst; gesprekFout = '';
         // Eerst de tekst veilig, dan pas het geluid weg.
-        if(await gesprekBewaar()){ delete gesprekStem[nr]; await gesprekKv(true, s=>s.delete('deel'+nr)).catch(()=>{}); }
+        if(await gesprekBewaar()){ delete gesprekStem[nr]; await gesprekKv(true, s=>s.delete(gesprekSleutel(g, nr))).catch(()=>{}); }
         gesprekTeken();
       }
     }catch(error){ if(gesprek === g) gesprekFout = error.message || String(error); }
@@ -282,15 +306,19 @@ function gesprekKoppel(g){
 }
 function gesprekOpen(){
   if(!gesprek) return;
+  if(gesprekBezig && gesprek.stand === 'klaar'){ toast('Nog even bezig met bewaren…'); return; }
   openSheet(`<button class="closex" onclick="closeSheet()" aria-label="Sluiten">✕</button><h2>🎙️ Lang inspreken</h2><div id="gesprekVel"></div>`);
   gesprekTeken(true);
   if(gesprek.stand === 'verwerken' && !gesprekFout) gesprekVerwerk();
 }
+// Alleen ons eigen scherm sluiten: Remy kan intussen iets anders geopend hebben.
+const gesprekDicht = ()=>{ if($t('gesprekVel')) closeSheet(); else gesprekTeken(); };
 // Twee keer tikken, want dit is de enige plek waar een opname echt weg kan.
 async function gesprekWeg(knop){
+  if(gesprekBezig) return;
   if(!gesprekWis){ gesprekWis = true; knop.textContent = 'Zeker weten? Tik nog een keer'; return; }
   gesprek = null; gesprekFout = ''; for(const k in gesprekStem) delete gesprekStem[k];
-  await gesprekLeeg(); closeSheet(); gesprekTeken(); toast('Opname weggegooid');
+  await gesprekLeeg(); gesprekSlotVrij(); gesprekDicht(); toast('Opname weggegooid');
 }
 
 // ---- Opslaan ----
@@ -307,10 +335,13 @@ async function gesprekOpslaan(){
     g.docs = bladen.map((_,i)=>g.docs?.[i] || crypto.randomUUID()); g.geprobeerd = true;
     await gesprekBewaar(); // eerst de nummers vastleggen, dan pas versturen
     const stuur = (tabel, rijen)=>sb(`${tabel}?on_conflict=id`, {method:'POST', prefer:'resolution=merge-duplicates,return=minimal', body:JSON.stringify(rijen)});
+    // Uitgevinkt na een half gelukte poging: die taak kan er al staan.
+    const af = u.taken.filter(t=>t.id && !taken.includes(t)).map(t=>t.id);
+    if(af.length) await sb(`${prive ? 'nh_taken' : 'work_tasks'}?id=in.(${af.join(',')})`, {method:'DELETE'});
     if(prive) await stuur('notities', [{id:g.docs[0], titel, tekst:heel, prive:false}]);
     else await stuur('werkplek_documents', bladen.map((tekst,i)=>{
       const blad = werkplekBlad(bladen.length > 1 ? `${titel} (deel ${i+1})` : titel, tekst), id = g.docs[i];
-      return {...blad, id, data:{...blad.data, id}};
+      return {...blad, id, deleted:false, data:{...blad.data, id}};
     }));
     if(taken.length){
       const wanneer = t=>{ const rest = t.keuze === 'subtaak' && !t.datum && !t.tijd;
@@ -324,29 +355,42 @@ async function gesprekOpslaan(){
       }));
       if(!prive && taken.some(t=>t.tijd)) outlookStraks();
     }
-    gesprek = null; await gesprekLeeg(); closeSheet(); ververs();
+    gesprek = null; await gesprekLeeg(); gesprekSlotVrij(); gesprekDicht(); ververs();
     toastActie(`✓ Notitie${taken.length ? ` en ${taken.length} ${taken.length === 1 ? 'taak' : 'taken'}` : ''} bewaard. Lezen kan ${prive ? 'in NotitieHub' : 'bij Notities op je iPad'}.`, 'Ongedaan', ()=>gesprekTerug(g, prive, taken.map(t=>t.id)));
   }catch(error){ toast('Niet bewaard: ' + error.message + ' Je opname staat er nog.'); }
   finally{ gesprekBezig = false; gesprekTeken(true); }
 }
 async function gesprekTerug(g, prive, taakIds){
-  if(gesprek) throw new Error('er loopt al een nieuwe opname');
-  const docs = g.docs;
-  // Eerst je opname terug op dit toestel, dan pas de notitie en taken weg. Nieuwe nummers voor de volgende keer.
-  gesprek = {...g, docs:null, geprobeerd:false, uit:{...g.uit, taken:g.uit.taken.map(({id, ...t})=>t)}};
-  await gesprekBewaar(); gesprekTeken();
-  if(taakIds.length) await sb(`${prive ? 'nh_taken' : 'work_tasks'}?id=in.(${taakIds.join(',')})`, {method:'DELETE'});
-  if(prive) await sb(`notities?id=in.(${docs.join(',')})`, {method:'DELETE'});
-  else await sb(`werkplek_documents?id=in.(${docs.join(',')})`, {method:'PATCH', body:JSON.stringify({deleted:true})});
-  ververs(); toast('Teruggezet');
+  if(gesprek || gesprekBezig) throw new Error('er loopt al een nieuwe opname');
+  await gesprekClaim();
+  // Eerst je opname terug op dit toestel, dan pas de notitie en taken weg. De nummers blijven tot het wissen
+  // echt gelukt is: lukt het niet, dan werkt opnieuw bewaren dezelfde notitie en taken bij.
+  gesprek = g; gesprekBezig = true;
+  try{
+    await gesprekBewaar(); gesprekTeken();
+    if(taakIds.length) await sb(`${prive ? 'nh_taken' : 'work_tasks'}?id=in.(${taakIds.join(',')})`, {method:'DELETE'});
+    if(prive) await sb(`notities?id=in.(${g.docs.join(',')})`, {method:'DELETE'});
+    else await sb(`werkplek_documents?id=in.(${g.docs.join(',')})`, {method:'PATCH', body:JSON.stringify({deleted:true})});
+    g.docs = null; g.geprobeerd = false; for(const t of g.uit.taken) delete t.id;
+    await gesprekBewaar(); toast('Teruggezet');
+  }finally{ gesprekBezig = false; gesprekTeken(true); ververs(); }
 }
-// Bij openen: stond er nog iets? Ook als de app midden in de opname werd afgesloten.
-async function gesprekHerstel(){
-  if(gesprek) return;
+async function gesprekLaad(){
   const g = await gesprekKv(false, s=>s.get('gesprek')).catch(()=>null);
   if(!g || gesprek) return;
+  // Geluid dat nog niet in de lijst stond toen de app stopte.
+  const namen = await gesprekKv(false, s=>s.getAllKeys()).catch(()=>[]) || [];
+  while(namen.includes(gesprekSleutel(g, g.delen.length))) g.delen.push(null);
   if(g.stand === 'opname') g.stand = 'verwerken';
   gesprek = g; gesprekTeken();
+}
+// Bij openen: stond er nog iets? Ook als de app midden in de opname werd afgesloten. Is een ander venster
+// ermee bezig, dan wacht dit venster tot dat klaar of dicht is.
+async function gesprekHerstel(){
+  await gesprekSlot(true);
+  if(gesprekBezig || gesprek) return;
+  await gesprekLaad();
+  if(!gesprek && !gesprekBezig) gesprekSlotVrij();
 }
 $t('btnGesprek').addEventListener('click', gesprekStart);
 $t('gesprekBalk').addEventListener('click', gesprekOpen);
